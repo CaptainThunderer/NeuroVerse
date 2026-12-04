@@ -40,32 +40,29 @@ def detect_circular_dependencies(modules: Sequence[ModuleInfo]) -> list[Circular
         min_idx = min(range(len(cyc)), key=lambda i: cyc[i])
         return tuple(cyc[min_idx:] + cyc[:min_idx])
 
-    for start in sorted(adj):
-        stack: list[str] = [start]
-        on_stack: set[str] = {start}
-
-        def dfs(curr: str, root: str) -> None:
-            if len(cycles) >= 50:
-                return
-            for nxt in adj.get(curr, ()):
-                if nxt == root and len(stack) >= 2:
-                    canon = canonical(stack)
-                    if canon not in seen_canonical:
-                        seen_canonical.add(canon)
-                        cycles.append(
-                            CircularDependency(
-                                cycle=[*canon, canon[0]],
-                                node_ids=[f"module:{p}" for p in canon] + [f"file:{p}" for p in canon],
-                            )
+    def dfs(curr: str, root: str, stack: list[str], on_stack: set[str]) -> None:
+        if len(cycles) >= 50:
+            return
+        for nxt in adj.get(curr, ()):
+            if nxt == root and len(stack) >= 2:
+                canon = canonical(stack)
+                if canon not in seen_canonical:
+                    seen_canonical.add(canon)
+                    cycles.append(
+                        CircularDependency(
+                            cycle=[*canon, canon[0]],
+                            node_ids=[f"module:{p}" for p in canon] + [f"file:{p}" for p in canon],
                         )
-                elif nxt not in on_stack and nxt > root and len(stack) < 12:
-                    on_stack.add(nxt)
-                    stack.append(nxt)
-                    dfs(nxt, root)
-                    stack.pop()
-                    on_stack.remove(nxt)
+                    )
+            elif nxt not in on_stack and nxt > root and len(stack) < 12:
+                on_stack.add(nxt)
+                stack.append(nxt)
+                dfs(nxt, root, stack, on_stack)
+                stack.pop()
+                on_stack.remove(nxt)
 
-        dfs(start, start)
+    for start in sorted(adj):
+        dfs(start, start, [start], {start})
 
     return cycles
 
@@ -77,9 +74,7 @@ def analyze_dependencies(
     """Analyze internal cycles, unresolved imports, and undeclared external packages."""
     cycles = detect_circular_dependencies(modules)
     declared_py = {
-        d.normalized_name
-        for d in dependencies
-        if d.ecosystem is DependencyEcosystem.PYTHON
+        d.normalized_name for d in dependencies if d.ecosystem is DependencyEcosystem.PYTHON
     }
 
     findings: list[Finding] = []

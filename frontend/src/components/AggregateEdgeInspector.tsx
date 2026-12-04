@@ -1,20 +1,33 @@
 import React from "react";
-import { GitMerge, X } from "lucide-react";
+import { FileCode2, GitMerge, X } from "lucide-react";
+import type { SourceTarget } from "../types/neuroverse";
 import type { AggregatedEdge } from "../utils/progressiveGraph";
 
 interface AggregateEdgeInspectorProps {
   edge: AggregatedEdge;
   onClose: () => void;
   onExpandEndpoints: (sourceId: string, targetId: string) => void;
+  onOpenSource?: (target: SourceTarget) => void;
+}
+
+function parseLoc(loc?: string | null): { path: string; line?: number } | null {
+  if (!loc) return null;
+  const idx = loc.lastIndexOf(":");
+  if (idx > 0) {
+    const num = Number(loc.slice(idx + 1));
+    if (Number.isInteger(num) && num >= 1) return { path: loc.slice(0, idx), line: num };
+  }
+  return { path: loc };
 }
 
 export const AggregateEdgeInspector: React.FC<AggregateEdgeInspectorProps> = ({
   edge,
   onClose,
   onExpandEndpoints,
+  onOpenSource,
 }) => {
   return (
-    <aside className="hud-glass pointer-events-auto w-80 sm:w-96 max-h-full rounded-xl p-4 flex flex-col text-sm overflow-hidden">
+    <aside className="hud-glass pointer-events-auto w-80 sm:w-96 max-h-full rounded-xl p-4 flex flex-col text-sm overflow-hidden shrink-0">
       <div className="flex items-start justify-between gap-2 pb-3 border-b border-cyan-500/20">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -52,23 +65,39 @@ export const AggregateEdgeInspector: React.FC<AggregateEdgeInspectorProps> = ({
         <div className="text-[10px] uppercase tracking-wider text-slate-400">
           Underlying Source-Code Relationships ({edge.edges.length})
         </div>
-        {edge.edges.slice(0, 80).map((e) => (
-          <div
-            key={e.id}
-            className="p-2 rounded-lg bg-slate-900/75 border border-slate-800 text-xs space-y-0.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-cyan-300 font-medium">{e.kind}</span>
-              <span className="text-[10px] text-amber-300/90">{e.resolution_status || "confirmed"}</span>
+        {edge.edges.slice(0, 80).map((e) => {
+          const parsed = parseLoc(e.source_location);
+          return (
+            <div
+              key={e.id}
+              className="p-2 rounded-lg bg-slate-900/75 border border-slate-800 text-xs space-y-0.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-cyan-300 font-medium">{e.kind}</span>
+                <span className="text-[10px] text-amber-300/90">{e.resolution_status || "confirmed"}</span>
+              </div>
+              <div className="text-slate-200 break-all">
+                {e.source} → {e.target}
+              </div>
+              {parsed && onOpenSource && (
+                <button
+                  onClick={() =>
+                    onOpenSource({
+                      path: parsed.path,
+                      startLine: parsed.line ?? 1,
+                      symbolKind: e.kind,
+                    })
+                  }
+                  className="text-[10px] text-cyan-300/85 hover:underline flex items-center gap-1 break-all"
+                >
+                  <FileCode2 className="w-3 h-3 shrink-0" />
+                  {parsed.path}
+                  {parsed.line ? `:${parsed.line}` : ""}
+                </button>
+              )}
             </div>
-            <div className="text-slate-200 break-all">
-              {e.source} → {e.target}
-            </div>
-            {e.source_location && (
-              <div className="text-[10px] text-slate-500 break-all">@ {e.source_location}</div>
-            )}
-          </div>
-        ))}
+          );
+        })}
         {edge.edges.length > 80 && (
           <div className="text-[11px] text-slate-400 text-center py-1">
             +{edge.edges.length - 80} more underlying edges

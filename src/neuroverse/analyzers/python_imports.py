@@ -126,8 +126,14 @@ def _expr_name(node: ast.AST) -> str | None:
     return None
 
 
-def _func_details(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[list[str], list[str], list[str]]:
-    params = [a.arg for a in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs) if a.arg not in ("self", "cls")]
+def _func_details(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> tuple[list[str], list[str], list[str]]:
+    params = [
+        a.arg
+        for a in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs)
+        if a.arg not in ("self", "cls")
+    ]
     if fn.args.vararg:
         params.append(f"*{fn.args.vararg.arg}")
     if fn.args.kwarg:
@@ -164,7 +170,11 @@ def _collect_exports(tree: ast.Module) -> list[str]:
     for node in tree.body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "__all__" and isinstance(node.value, (ast.List, ast.Tuple)):
+                if (
+                    isinstance(target, ast.Name)
+                    and target.id == "__all__"
+                    and isinstance(node.value, (ast.List, ast.Tuple))
+                ):
                     for elt in node.value.elts:
                         if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
                             exports.append(elt.value)
@@ -228,7 +238,12 @@ def _collect_imports(tree: ast.AST) -> list[_RawImport]:
         elif isinstance(node, ast.ImportFrom):
             raw.extend(
                 _RawImport(
-                    ImportKind.FROM, node.module or "", node.level or 0, alias.name, node.lineno, alias=alias.asname
+                    ImportKind.FROM,
+                    node.module or "",
+                    node.level or 0,
+                    alias.name,
+                    node.lineno,
+                    alias=alias.asname,
                 )
                 for alias in node.names
             )
@@ -238,7 +253,9 @@ def _collect_imports(tree: ast.AST) -> list[_RawImport]:
                 arg0 = node.args[0]
                 if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
                     raw.append(
-                        _RawImport(ImportKind.IMPORT, arg0.value, 0, None, node.lineno, is_dynamic=True)
+                        _RawImport(
+                            ImportKind.IMPORT, arg0.value, 0, None, node.lineno, is_dynamic=True
+                        )
                     )
     raw.sort(key=lambda r: (r.line, r.level, r.module, r.name or ""))
     return raw

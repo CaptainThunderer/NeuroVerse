@@ -78,7 +78,7 @@ def test_stats_are_consistent_with_content(tmp_path):
 
 def test_git_info_is_read_without_running_git(tmp_path):
     sha = "a" * 40
-    make_repo(tmp_path, {".git/HEAD": "ref: refs/heads/main\n", f".git/refs/heads/main": sha + "\n", "a.py": ""})
+    make_repo(tmp_path, {".git/HEAD": "ref: refs/heads/main\n", ".git/refs/heads/main": sha + "\n", "a.py": ""})
     git = scan(tmp_path).repository.git
     assert (git.branch, git.commit, git.detached) == ("main", sha, False)
 

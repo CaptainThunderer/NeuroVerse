@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -12,7 +13,19 @@ from watchdog.observers import Observer
 
 logger = logging.getLogger(__name__)
 
-_IGNORED_PARTS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".neuroverse", "dist", "build", "target"})
+_IGNORED_PARTS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".neuroverse",
+        "dist",
+        "build",
+        "target",
+    }
+)
 
 
 class _DebouncedHandler(FileSystemEventHandler):
@@ -33,7 +46,7 @@ class _DebouncedHandler(FileSystemEventHandler):
         if event.is_directory:
             return
         try:
-            rel = Path(event.src_path).resolve().relative_to(self.root).as_posix()
+            rel = Path(os.fsdecode(event.src_path)).resolve().relative_to(self.root).as_posix()
         except Exception:
             return
         parts = set(rel.split("/"))

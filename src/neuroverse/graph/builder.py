@@ -238,7 +238,11 @@ def build_graph(
         source_id = _mod_node_id(module)
         if source_id not in nodes:
             continue
-        eco = DependencyEcosystem.PYTHON.value if module.language == "python" else DependencyEcosystem.NPM.value
+        eco = (
+            DependencyEcosystem.PYTHON.value
+            if module.language == "python"
+            else DependencyEcosystem.NPM.value
+        )
         for imp in module.imports:
             evidence = Evidence(
                 analyzer="python-imports" if module.language == "python" else "js-ts-ast",
@@ -272,9 +276,9 @@ def build_graph(
                 else:
                     top = imp.top_level
                     if top:
-                        dep_id = declared.get((eco, top.lower()))
-                        if dep_id:
-                            found = (dep_id, Confidence.HIGH)
+                        matched_dep_id = declared.get((eco, top.lower()))
+                        if matched_dep_id:
+                            found = (matched_dep_id, Confidence.HIGH)
                         else:
                             ext_id = f"ext:{eco}:{top}"
                             add_node(
@@ -328,6 +332,8 @@ def build_graph(
                 "parameters": ", ".join(sym.parameters) if sym.parameters else "",
                 "bases": ", ".join(sym.bases) if sym.bases else "",
             }
+            if sym.end_line is not None:
+                sym_attrs["end_line"] = sym.end_line
             if sym.parent:
                 sym_attrs["parent_class"] = sym.parent
             add_node(
@@ -348,7 +354,9 @@ def build_graph(
                         sym_id,
                         [
                             Evidence(
-                                analyzer="python-imports" if module.language == "python" else "js-ts-ast",
+                                analyzer=(
+                                    "python-imports" if module.language == "python" else "js-ts-ast"
+                                ),
                                 kind=EvidenceKind.AST,
                                 path=module.path,
                                 line=sym.line,
@@ -357,6 +365,29 @@ def build_graph(
                         ],
                     )
                 )
+
+    def _resolve_sym(
+        name: str,
+        mod_path: str,
+        imported_name_to_target: dict[str, tuple[str, str]],
+        imported_targets: list[str],
+    ) -> tuple[str, SymbolKind, ResolutionStatus] | None:
+        if (mod_path, name) in symbol_index:
+            sid, sk = symbol_index[(mod_path, name)]
+            return sid, sk, ResolutionStatus.CONFIRMED
+        if name in imported_name_to_target:
+            tpath, orig_name = imported_name_to_target[name]
+            if (tpath, orig_name) in symbol_index:
+                sid, sk = symbol_index[(tpath, orig_name)]
+                status = (
+                    ResolutionStatus.CONFIRMED if name == orig_name else ResolutionStatus.HEURISTIC
+                )
+                return sid, sk, status
+        for tpath in imported_targets:
+            if (tpath, name) in symbol_index:
+                sid, sk = symbol_index[(tpath, name)]
+                return sid, sk, ResolutionStatus.HEURISTIC
+        return None
 
     # Resolve inheritance, calls, and class references
     for module in modules:
@@ -372,46 +403,36 @@ def build_graph(
                 local_name = imp.alias or imp.name
                 imported_name_to_target[local_name] = (imp.target_path, imp.name)
 
-        def resolve_sym(name: str) -> tuple[str, SymbolKind, ResolutionStatus] | None:
-            if (module.path, name) in symbol_index:
-                sid, sk = symbol_index[(module.path, name)]
-                return sid, sk, ResolutionStatus.CONFIRMED
-            if name in imported_name_to_target:
-                tpath, orig_name = imported_name_to_target[name]
-                if (tpath, orig_name) in symbol_index:
-                    sid, sk = symbol_index[(tpath, orig_name)]
-                    status = ResolutionStatus.CONFIRMED if name == orig_name else ResolutionStatus.HEURISTIC
-                    return sid, sk, status
-            for tpath in imported_targets:
-                if (tpath, name) in symbol_index:
-                    sid, sk = symbol_index[(tpath, name)]
-                    return sid, sk, ResolutionStatus.HEURISTIC
-            return None
-
         for sym in module.symbols:
             if sym.kind is SymbolKind.CLASS:
                 src_id = f"class:{module.path}:{sym.name}"
                 for base in sym.bases:
-                    found = resolve_sym(base)
-                    if found and found[0] != src_id and found[0] in nodes:
+                    sym_match = _resolve_sym(
+                        base, module.path, imported_name_to_target, imported_targets
+                    )
+                    if sym_match and sym_match[0] != src_id and sym_match[0] in nodes:
                         add_edge(
                             _edge(
                                 EdgeKind.INHERITS,
                                 src_id,
-                                found[0],
+                                sym_match[0],
                                 [
                                     Evidence(
-                                        analyzer="python-imports" if module.language == "python" else "js-ts-ast",
+                                        analyzer=(
+                                            "python-imports"
+                                            if module.language == "python"
+                                            else "js-ts-ast"
+                                        ),
                                         kind=EvidenceKind.AST,
                                         path=module.path,
                                         line=sym.line,
                                         detail=f"class `{sym.name}` inherits `{base}`.",
                                         confidence=Confidence.HIGH
-                                        if found[2] is ResolutionStatus.CONFIRMED
+                                        if sym_match[2] is ResolutionStatus.CONFIRMED
                                         else Confidence.MEDIUM,
                                     )
                                 ],
-                                resolution_status=found[2],
+                                resolution_status=sym_match[2],
                             )
                         )
             elif sym.kind in (SymbolKind.FUNCTION, SymbolKind.METHOD):
@@ -421,14 +442,20 @@ def build_graph(
                     else f"func:{module.path}:{sym.name}"
                 )
                 for callee in sym.calls:
-                    found = resolve_sym(callee)
-                    if found and found[0] != src_id and found[0] in nodes:
-                        ekind = EdgeKind.REFERENCES if found[1] is SymbolKind.CLASS else EdgeKind.CALLS
+                    sym_match = _resolve_sym(
+                        callee, module.path, imported_name_to_target, imported_targets
+                    )
+                    if sym_match and sym_match[0] != src_id and sym_match[0] in nodes:
+                        ekind = (
+                            EdgeKind.REFERENCES
+                            if sym_match[1] is SymbolKind.CLASS
+                            else EdgeKind.CALLS
+                        )
                         add_edge(
                             _edge(
                                 ekind,
                                 src_id,
-                                found[0],
+                                sym_match[0],
                                 [
                                     Evidence(
                                         analyzer="python-imports",
@@ -437,21 +464,23 @@ def build_graph(
                                         line=sym.line,
                                         detail=f"`{sym.name}` invokes `{callee}`.",
                                         confidence=Confidence.HIGH
-                                        if found[2] is ResolutionStatus.CONFIRMED
+                                        if sym_match[2] is ResolutionStatus.CONFIRMED
                                         else Confidence.MEDIUM,
                                     )
                                 ],
-                                resolution_status=found[2],
+                                resolution_status=sym_match[2],
                             )
                         )
                 for ref in sym.references:
-                    found = resolve_sym(ref)
-                    if found and found[0] != src_id and found[0] in nodes:
+                    sym_match = _resolve_sym(
+                        ref, module.path, imported_name_to_target, imported_targets
+                    )
+                    if sym_match and sym_match[0] != src_id and sym_match[0] in nodes:
                         add_edge(
                             _edge(
                                 EdgeKind.REFERENCES,
                                 src_id,
-                                found[0],
+                                sym_match[0],
                                 [
                                     Evidence(
                                         analyzer="python-imports",
@@ -462,7 +491,7 @@ def build_graph(
                                         confidence=Confidence.MEDIUM,
                                     )
                                 ],
-                                resolution_status=found[2],
+                                resolution_status=sym_match[2],
                             )
                         )
 
@@ -488,6 +517,7 @@ def build_graph(
                     kind=NodeKind.ROUTE,
                     label=f"{route.method} {route.path}",
                     path=route.file,
+                    line=route.line,
                     attributes={
                         "framework": route.framework,
                         "method": route.method,
@@ -556,9 +586,9 @@ def build_graph(
                     )
                 )
         for match in api.matches:
-            call = calls.get(match.call_id)
-            source_id = f"file:{call.file}" if call else ""
-            if call is None or source_id not in nodes or match.route_id not in nodes:
+            matched_call = calls.get(match.call_id)
+            source_id = f"file:{matched_call.file}" if matched_call else ""
+            if matched_call is None or source_id not in nodes or match.route_id not in nodes:
                 continue
             res_status = (
                 ResolutionStatus.CONFIRMED
@@ -567,13 +597,13 @@ def build_graph(
                 if match.status is MatchStatus.METHOD_MISMATCH
                 else ResolutionStatus.HEURISTIC
             )
+            call_desc = f"{matched_call.library} {matched_call.method or '?'} {matched_call.path}"
             ev = Evidence(
                 analyzer="js-api",
                 kind=EvidenceKind.PATTERN,
-                path=call.file,
-                line=call.line,
-                detail=f"{call.library} {call.method or '?'} {call.path} -> "
-                f"{match.status.value}: {match.reason}",
+                path=matched_call.file,
+                line=matched_call.line,
+                detail=f"{call_desc} -> {match.status.value}: {match.reason}",
                 confidence=match.confidence,
             )
             add_edge(
@@ -585,7 +615,7 @@ def build_graph(
                     resolution_status=res_status,
                 )
             )
-            call_node_id = f"api_call:{call.id}"
+            call_node_id = f"api_call:{matched_call.id}"
             if call_node_id in nodes:
                 add_edge(
                     _edge(

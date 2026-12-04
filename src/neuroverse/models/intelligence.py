@@ -28,16 +28,23 @@ class FeatureCluster(NeuroModel):
 
 
 class ImpactReport(NeuroModel):
-    """Change-impact analysis for a file, module, or dependency."""
+    """Change-impact analysis for a file, module, symbol, or dependency."""
 
     target: str
     target_kind: str
     direct_dependents: list[str] = Field(default_factory=list)
+    direct_dependencies: list[str] = Field(default_factory=list)
     transitive_dependents: list[str] = Field(default_factory=list)
+    callers: list[str] = Field(default_factory=list)
+    callees: list[str] = Field(default_factory=list)
+    inheritance: list[str] = Field(default_factory=list)
+    affected_files: list[str] = Field(default_factory=list)
     affected_routes: list[str] = Field(default_factory=list)
     affected_features: list[str] = Field(default_factory=list)
     affected_tests: list[str] = Field(default_factory=list)
     affected_node_ids: list[str] = Field(default_factory=list)
+    confirmed_count: int = 0
+    heuristic_count: int = 0
     summary: str = ""
 
 

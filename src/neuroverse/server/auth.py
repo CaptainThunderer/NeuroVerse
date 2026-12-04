@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlparse
 
 from fastapi import Header, HTTPException, Query, WebSocket, status
@@ -38,7 +39,7 @@ def is_allowed_origin(origin: str | None) -> bool:
     return parsed.scheme in ("http", "https") and parsed.hostname in ("127.0.0.1", "localhost")
 
 
-def make_token_dependency(expected_token: str):
+def make_token_dependency(expected_token: str) -> Callable[..., Awaitable[None]]:
     async def require_token(
         x_neuroverse_token: str | None = Header(default=None),
         authorization: str | None = Header(default=None),

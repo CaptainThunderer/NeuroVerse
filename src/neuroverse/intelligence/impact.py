@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 
-from neuroverse.models.graph import EdgeKind
+from neuroverse.models.graph import EdgeKind, ResolutionStatus
 from neuroverse.models.intelligence import ImpactReport
 from neuroverse.models.result import ScanResult
 
@@ -24,12 +24,12 @@ def _resolve_target_node(result: ScanResult, target: str) -> tuple[str, str]:
 
 
 def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
-    """Compute direct and transitive dependents of a file, module, route, or dependency."""
+    """Compute direct, dependency, caller/callee, inheritance, and transitive impact."""
     start_id, target_kind = _resolve_target_node(result, target)
     node_map = {n.id: n for n in result.graph.nodes}
 
-    # Build reverse adjacency for dependency/call/route edges (skipping pure CONTAINS/USES).
     reverse_adj: dict[str, set[str]] = {}
+    forward_adj: dict[str, set[str]] = {}
     forward_routes: dict[str, set[str]] = {}
     relevant_edges = {
         EdgeKind.IMPORTS,
@@ -37,15 +37,20 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         EdgeKind.DECLARES,
         EdgeKind.DEFINES_ROUTE,
         EdgeKind.CALLS_API,
+        EdgeKind.CALLS,
+        EdgeKind.INHERITS,
+        EdgeKind.REFERENCES,
+        EdgeKind.DEPENDS_ON,
     }
     for edge in result.graph.edges:
         if edge.kind not in relevant_edges:
             continue
         reverse_adj.setdefault(edge.target, set()).add(edge.source)
+        forward_adj.setdefault(edge.source, set()).add(edge.target)
         if edge.kind is EdgeKind.DEFINES_ROUTE:
             forward_routes.setdefault(edge.source, set()).add(edge.target)
 
-    # Also bridge file:<p> <-> mod:<p> so selecting either captures both.
+    # Bridge file:<p> <-> module:<p> so selecting either captures both.
     seed_ids = [start_id]
     if start_id.startswith("file:"):
         mod_peer = "module:" + start_id[5:]
@@ -55,6 +60,7 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         file_peer = "file:" + start_id[7:]
         if file_peer in node_map:
             seed_ids.append(file_peer)
+    seed_set = set(seed_ids)
 
     direct: set[str] = set()
     visited: set[str] = set(seed_ids)
@@ -63,13 +69,42 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
     while queue:
         curr, depth = queue.popleft()
         for caller in reverse_adj.get(curr, ()):
-            if depth == 0:
+            if depth == 0 and caller not in seed_set:
                 direct.add(caller)
             if caller not in visited:
                 visited.add(caller)
                 queue.append((caller, depth + 1))
 
-    affected_all = visited - set(seed_ids)
+    direct_dependencies: set[str] = set()
+    for s in seed_ids:
+        for dep in forward_adj.get(s, ()):
+            if dep not in seed_set:
+                direct_dependencies.add(dep)
+
+    callers: set[str] = set()
+    callees: set[str] = set()
+    inheritance: set[str] = set()
+    confirmed_count = 0
+    heuristic_count = 0
+
+    for edge in result.graph.edges:
+        if edge.kind not in relevant_edges:
+            continue
+        touches_seed = edge.source in seed_set or edge.target in seed_set
+        if edge.target in seed_set and edge.kind in (EdgeKind.CALLS, EdgeKind.CALLS_API):
+            callers.add(edge.source)
+        if edge.source in seed_set and edge.kind in (EdgeKind.CALLS, EdgeKind.CALLS_API):
+            callees.add(edge.target)
+        if touches_seed and edge.kind is EdgeKind.INHERITS:
+            other = edge.target if edge.source in seed_set else edge.source
+            inheritance.add(other)
+        if edge.source in visited or edge.target in visited:
+            if edge.resolution_status is ResolutionStatus.CONFIRMED:
+                confirmed_count += 1
+            else:
+                heuristic_count += 1
+
+    affected_all = visited - seed_set
     transitive = sorted(affected_all - direct)
 
     affected_routes: set[str] = set()
@@ -79,9 +114,7 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         affected_routes.update(forward_routes.get(nid, ()))
 
     affected_paths = {
-        node_map[nid].path
-        for nid in visited
-        if nid in node_map and node_map[nid].path
+        node_map[nid].path for nid in visited if nid in node_map and node_map[nid].path
     }
     affected_tests = sorted(
         s.path
@@ -105,10 +138,17 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         target=start_id,
         target_kind=target_kind,
         direct_dependents=sorted(direct),
+        direct_dependencies=sorted(direct_dependencies),
         transitive_dependents=transitive,
+        callers=sorted(callers),
+        callees=sorted(callees),
+        inheritance=sorted(inheritance),
+        affected_files=sorted(affected_paths),
         affected_routes=sorted(affected_routes),
         affected_features=affected_features,
         affected_tests=affected_tests,
         affected_node_ids=sorted(affected_all | affected_routes),
+        confirmed_count=confirmed_count,
+        heuristic_count=heuristic_count,
         summary=summary,
     )

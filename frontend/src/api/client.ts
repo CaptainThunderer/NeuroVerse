@@ -1,4 +1,4 @@
-import type { ImpactReport, ScanResult, SnapshotSummary } from "../types/neuroverse";
+import type { ImpactReport, ScanResult, SnapshotSummary, SourceFileResponse } from "../types/neuroverse";
 
 export interface ConnectionInfo {
   baseUrl: string;
@@ -66,6 +66,11 @@ export class NeuroverseClient {
 
   latestScan() {
     return this.request<{ result: ScanResult }>("/api/scan/latest");
+  }
+
+  source(path: string, maxBytes = 512 * 1024) {
+    const qs = new URLSearchParams({ path, max_bytes: String(maxBytes) });
+    return this.request<SourceFileResponse>(`/api/source?${qs.toString()}`);
   }
 
   impact(target: string) {

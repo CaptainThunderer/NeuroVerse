@@ -43,7 +43,9 @@ class ImportInfo(NeuroModel):
         default=None, description="Top-level package name (stdlib/external only)."
     )
     alias: str | None = Field(default=None, description="Local alias (`import x as y`).")
-    is_dynamic: bool = Field(default=False, description="True for dynamic imports like importlib.import_module.")
+    is_dynamic: bool = Field(
+        default=False, description="True for dynamic imports like importlib.import_module."
+    )
     confidence: Confidence = Confidence.HIGH
 
     def statement(self) -> str:
@@ -68,10 +70,14 @@ class SymbolInfo(NeuroModel):
     line: int = Field(ge=1)
     end_line: int | None = Field(default=None, ge=1)
     parent: str | None = Field(default=None, description="Enclosing class name for methods.")
-    parameters: list[str] = Field(default_factory=list, description="Parameter names where extractable.")
+    parameters: list[str] = Field(
+        default_factory=list, description="Parameter names where extractable."
+    )
     bases: list[str] = Field(default_factory=list, description="Base classes / interfaces.")
     calls: list[str] = Field(default_factory=list, description="Statically observed callee names.")
-    references: list[str] = Field(default_factory=list, description="Statically observed class/symbol references.")
+    references: list[str] = Field(
+        default_factory=list, description="Statically observed class/symbol references."
+    )
 
 
 class ModuleInfo(NeuroModel):

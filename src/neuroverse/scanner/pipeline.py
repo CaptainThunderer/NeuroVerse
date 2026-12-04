@@ -11,9 +11,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from neuroverse._version import SCHEMA_VERSION
+from neuroverse.analyzers.api_matching import match_api
 from neuroverse.analyzers.base import AnalyzerContext, AnalyzerResult
 from neuroverse.analyzers.registry import AnalyzerRegistry, default_registry
-from neuroverse.analyzers.api_matching import match_api
 from neuroverse.config import ScanConfig
 from neuroverse.diagnostics.api_findings import build_api_findings
 from neuroverse.graph.builder import build_graph
@@ -27,7 +27,6 @@ from neuroverse.models.intelligence import ArchitectureIntelligence
 from neuroverse.models.result import RepositoryInfo, ScanResult, ScanStats
 from neuroverse.models.routes import ApiIntelligence
 from neuroverse.models.testing import TestIntelligence
-from neuroverse.testing.discovery import discover_tests
 from neuroverse.scanner.classify import (
     LANGUAGE_CATEGORIES,
     classify_role,
@@ -40,6 +39,7 @@ from neuroverse.scanner.gitinfo import read_git_info
 from neuroverse.scanner.ignore import IgnoreRules
 from neuroverse.scanner.paths import read_head, resolve_root, sha256_file
 from neuroverse.scanner.walker import DiscoveredFile, walk_repository
+from neuroverse.testing.discovery import discover_tests
 
 logger = logging.getLogger(__name__)
 
@@ -167,9 +167,7 @@ def scan_repository(
     merged = AnalyzerResult()
     for analyzer in analyzers:
         notify(f"analyze:{analyzer.name}")
-        context = AnalyzerContext(
-            root=repo_root, files=tuple(files), config=config, prior=merged
-        )
+        context = AnalyzerContext(root=repo_root, files=tuple(files), config=config, prior=merged)
         try:
             merged.extend(analyzer.analyze(context))
         except Exception as exc:  # one failing analyzer must not abort the whole scan

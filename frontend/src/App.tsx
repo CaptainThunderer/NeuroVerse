@@ -17,6 +17,7 @@ import { NeuroverseClient, resolveConnection } from "./api/client";
 import { AggregateEdgeInspector } from "./components/AggregateEdgeInspector";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { LegendPanel } from "./components/LegendPanel";
+import { SourceViewerPanel } from "./components/SourceViewerPanel";
 import { TestRunnerModal } from "./components/TestRunnerModal";
 import { UniverseCanvas } from "./components/UniverseCanvas";
 import type { VisualQuality } from "./components/HolographicNodes";
@@ -31,6 +32,7 @@ import type {
   ImpactReport,
   ScanResult,
   SnapshotSummary,
+  SourceTarget,
   VisualizationMode,
 } from "./types/neuroverse";
 
@@ -46,6 +48,8 @@ export function App() {
   const [quality, setQuality] = useState<VisualQuality>("high");
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [selectedAggEdge, setSelectedAggEdge] = useState<AggregatedEdge | null>(null);
+  const [sourceTarget, setSourceTarget] = useState<SourceTarget | null>(null);
+  const [sourceExpanded, setSourceExpanded] = useState(false);
   const [breadcrumbs, setBreadcrumbs] = useState<GraphNode[]>([]);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [isolateSelected, setIsolateSelected] = useState(false);
@@ -99,6 +103,8 @@ export function App() {
       setScan(res.result);
       setSelectedNode(null);
       setSelectedAggEdge(null);
+      setSourceTarget(null);
+      setSourceExpanded(false);
       setBreadcrumbs([]);
       setExpandedIds(new Set());
       setSearchQuery("");
@@ -165,6 +171,8 @@ export function App() {
       setScan(res.result);
       setSelectedNode(null);
       setSelectedAggEdge(null);
+      setSourceTarget(null);
+      setSourceExpanded(false);
       setBreadcrumbs([]);
       setExpandedIds(new Set());
     } catch (err) {
@@ -229,6 +237,31 @@ export function App() {
     if (!n) {
       setImpact(null);
       setIsolateSelected(false);
+    } else if (
+      sourceTarget !== null &&
+      n.path &&
+      ["file", "module", "class", "function", "method", "route", "api_call"].includes(n.kind)
+    ) {
+      // Keep source viewer synchronized when already open
+      setSourceTarget({
+        path: n.path,
+        startLine: n.line ?? 1,
+        endLine: typeof n.attributes?.end_line === "number" ? n.attributes.end_line : n.line ?? 1,
+        symbolName: ["class", "function", "method", "route", "api_call"].includes(n.kind)
+          ? n.label
+          : null,
+        symbolKind: n.kind,
+        signature: typeof n.attributes?.parameters === "string" ? n.attributes.parameters : null,
+        parentLabel: typeof n.attributes?.parent_class === "string" ? n.attributes.parent_class : null,
+      });
+    }
+  };
+
+  const handleSelectNodeById = (nodeId: string) => {
+    if (!scan) return;
+    const found = scan.graph.nodes.find((x) => x.id === nodeId);
+    if (found) {
+      handleSelectNode(found);
     }
   };
 
@@ -249,6 +282,8 @@ export function App() {
   const handleCollapseToOverview = () => {
     setSelectedNode(null);
     setSelectedAggEdge(null);
+    setSourceTarget(null);
+    setSourceExpanded(false);
     setBreadcrumbs([]);
     setExpandedIds(new Set());
     setSearchQuery("");
@@ -489,11 +524,25 @@ export function App() {
                 )}
               </div>
             )}
+
+            {scan && client && sourceTarget && (
+              <SourceViewerPanel
+                client={client}
+                target={sourceTarget}
+                expanded={sourceExpanded}
+                onToggleExpand={() => setSourceExpanded((e) => !e)}
+                onClose={() => {
+                  setSourceTarget(null);
+                  setSourceExpanded(false);
+                }}
+              />
+            )}
           </div>
 
           {scan && selectedNode && (
             <InspectorPanel
               node={selectedNode}
+              allNodes={scan.graph.nodes}
               edges={scan.graph.edges}
               findings={scan.findings}
               moduleInfo={selectedModule}
@@ -506,6 +555,8 @@ export function App() {
               onDrillInto={handleDrillInto}
               onToggleCollapseDir={() => toggleExpand(selectedNode.id)}
               onAnalyzeImpact={handleAnalyzeImpact}
+              onSelectNodeById={handleSelectNodeById}
+              onOpenSource={(t) => setSourceTarget(t)}
               onClose={() => {
                 setSelectedNode(null);
                 setImpact(null);
@@ -518,6 +569,7 @@ export function App() {
             <AggregateEdgeInspector
               edge={selectedAggEdge}
               onClose={() => setSelectedAggEdge(null)}
+              onOpenSource={(t) => setSourceTarget(t)}
               onExpandEndpoints={(src, tgt) => {
                 setExpandedIds((prev) => {
                   const next = new Set(prev);

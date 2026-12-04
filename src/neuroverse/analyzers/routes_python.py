@@ -387,11 +387,10 @@ class PythonRouteAnalyzer(Analyzer):
         out: list[_UrlEntry] = []
         for node in tree.body:
             value: ast.expr | None = None
-            if isinstance(node, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == "urlpatterns" for t in node.targets
-            ):
-                value = node.value
-            elif (
+            if (
+                isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "urlpatterns" for t in node.targets)
+            ) or (
                 isinstance(node, ast.AugAssign)
                 and isinstance(node.target, ast.Name)
                 and node.target.id == "urlpatterns"

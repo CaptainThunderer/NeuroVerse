@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 from neuroverse.models.result import ScanResult
@@ -115,7 +113,9 @@ class HistoryStore:
             )
         return snap_id
 
-    def list_snapshots(self, repo_path: str | None = None, limit: int = 30) -> list[SnapshotSummary]:
+    def list_snapshots(
+        self, repo_path: str | None = None, limit: int = 30
+    ) -> list[SnapshotSummary]:
         with self._connect() as conn:
             if repo_path:
                 rows = conn.execute(

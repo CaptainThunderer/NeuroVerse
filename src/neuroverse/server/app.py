@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from neuroverse.server.auth import (
     make_token_dependency,
     validate_websocket,
 )
+from neuroverse.server.source import SourceAccessError, read_repository_source
 from neuroverse.storage.db import HistoryStore, default_db_path
 from neuroverse.testing.regression import build_test_findings, compare_test_runs
 from neuroverse.testing.runner import run_tests
@@ -110,7 +112,7 @@ def create_app(
     require_token = make_token_dependency(token)
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI):
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         state.loop = asyncio.get_running_loop()
         yield
         state.stop_watcher()
@@ -179,10 +181,35 @@ def create_app(
             raise HTTPException(status_code=404, detail="No scan has been run in this session.")
         return {"result": state.latest_result.model_dump(mode="json")}
 
+    @app.get("/api/source", dependencies=[Depends(require_token)])
+    async def api_source(
+        path: str = Query(..., description="Repository-relative source file path."),
+        max_bytes: int = Query(default=512 * 1024, ge=1024, le=1024 * 1024),
+    ) -> dict[str, Any]:
+        if state.repo_path is None:
+            raise HTTPException(status_code=400, detail="Select and scan a repository first.")
+        try:
+            payload = await asyncio.to_thread(
+                read_repository_source, state.repo_path, path, max_bytes=max_bytes
+            )
+        except SourceAccessError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        return {
+            "path": payload.path,
+            "language": payload.language,
+            "size_bytes": payload.size_bytes,
+            "total_lines": payload.total_lines,
+            "truncated": payload.truncated,
+            "is_binary": payload.is_binary,
+            "content": payload.content,
+        }
+
     @app.post("/api/impact", dependencies=[Depends(require_token)])
     async def api_impact(req: ImpactRequest) -> dict[str, Any]:
         if state.latest_result is None:
-            raise HTTPException(status_code=404, detail="Run a scan before requesting impact analysis.")
+            raise HTTPException(
+                status_code=404, detail="Run a scan before requesting impact analysis."
+            )
         report = analyze_impact(state.latest_result, req.target)
         return report.model_dump(mode="json")
 
@@ -348,7 +375,9 @@ def create_app(
     async def api_report() -> PlainTextResponse:
         if state.latest_result is None:
             raise HTTPException(status_code=404, detail="No scan result available to report.")
-        return PlainTextResponse(generate_markdown_report(state.latest_result), media_type="text/markdown")
+        return PlainTextResponse(
+            generate_markdown_report(state.latest_result), media_type="text/markdown"
+        )
 
     @app.websocket("/ws")
     async def ws_endpoint(websocket: WebSocket) -> None:

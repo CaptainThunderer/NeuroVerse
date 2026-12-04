@@ -78,6 +78,7 @@ def _parse_junit_xml(xml_path: Path) -> list[TestCaseResult]:
         error_el = tc.find("error")
         skipped_el = tc.find("skipped")
 
+        msg: str | None
         if failure_el is not None:
             status = TestCaseStatus.FAILED
             msg = redact_secrets(

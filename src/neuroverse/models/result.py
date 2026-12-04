@@ -6,9 +6,9 @@ from datetime import datetime
 
 from pydantic import Field
 
-from neuroverse.models.config import ScanConfig
 from neuroverse.models.code import ModuleInfo
 from neuroverse.models.common import Confidence, Evidence, NeuroModel
+from neuroverse.models.config import ScanConfig
 from neuroverse.models.dependencies import DependencyDecl
 from neuroverse.models.files import FileInfo, LanguageStat, ScanWarning
 from neuroverse.models.findings import Finding

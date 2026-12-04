@@ -29,6 +29,7 @@ from neuroverse.models.files import (
     LanguageStat,
     ScanWarning,
 )
+from neuroverse.models.findings import Finding, FindingKind, Severity
 from neuroverse.models.graph import (
     ArchitectureGraph,
     EdgeKind,
@@ -39,8 +40,14 @@ from neuroverse.models.graph import (
     NodeKind,
     ResolutionStatus,
 )
-from neuroverse.models.findings import Finding, FindingKind, Severity
 from neuroverse.models.health import HealthDimension, HealthSummary
+from neuroverse.models.result import (
+    FrameworkDetection,
+    GitInfo,
+    RepositoryInfo,
+    ScanResult,
+    ScanStats,
+)
 from neuroverse.models.routes import (
     ApiBaseUrl,
     ApiCall,
@@ -48,13 +55,6 @@ from neuroverse.models.routes import (
     ApiMatch,
     MatchStatus,
     RouteDef,
-)
-from neuroverse.models.result import (
-    FrameworkDetection,
-    GitInfo,
-    RepositoryInfo,
-    ScanResult,
-    ScanStats,
 )
 
 __all__ = [

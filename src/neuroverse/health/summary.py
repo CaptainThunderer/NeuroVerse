@@ -70,8 +70,7 @@ def compute_health(
     dep_warnings = [
         f
         for f in warnings
-        if f.kind.value
-        in ("circular-dependency", "unresolved-import", "missing-dependency")
+        if f.kind.value in ("circular-dependency", "unresolved-import", "missing-dependency")
     ]
 
     dimensions: list[HealthDimension] = []
@@ -129,4 +128,6 @@ def compute_health(
         explanation += " At least one dimension has failed checks."
     elif overall is HealthStatus.WARNING:
         explanation += " At least one dimension has warning-level findings."
-    return HealthSummary(status=overall, score=score, explanation=explanation, dimensions=dimensions)
+    return HealthSummary(
+        status=overall, score=score, explanation=explanation, dimensions=dimensions
+    )

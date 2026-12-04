@@ -231,7 +231,11 @@ def analyze_js_source(
         elif ntype == "variable_declarator":
             name_node = node.child_by_field_name("name")
             val_node = node.child_by_field_name("value")
-            if name_node and val_node and val_node.type in ("arrow_function", "function_expression"):
+            if (
+                name_node
+                and val_node
+                and val_node.type in ("arrow_function", "function_expression")
+            ):
                 symbols.append(
                     SymbolInfo(
                         name=_node_text(name_node),

@@ -194,12 +194,39 @@ export interface ImpactReport {
   target: string;
   target_kind: string;
   direct_dependents: string[];
+  direct_dependencies?: string[];
   transitive_dependents: string[];
+  callers?: string[];
+  callees?: string[];
+  inheritance?: string[];
+  affected_files?: string[];
   affected_routes: string[];
   affected_features: string[];
   affected_tests: string[];
   affected_node_ids: string[];
+  confirmed_count?: number;
+  heuristic_count?: number;
   summary: string;
+}
+
+export interface SourceFileResponse {
+  path: string;
+  language?: string | null;
+  size_bytes: number;
+  total_lines: number;
+  truncated: boolean;
+  is_binary: boolean;
+  content: string;
+}
+
+export interface SourceTarget {
+  path: string;
+  startLine?: number | null;
+  endLine?: number | null;
+  symbolName?: string | null;
+  symbolKind?: string | null;
+  signature?: string | null;
+  parentLabel?: string | null;
 }
 
 export interface SnapshotSummary {

@@ -27,6 +27,7 @@ from neuroverse.graph.serialization import (
     load_document,
     write_text_atomic,
 )
+from neuroverse.models.common import NeuroModel
 from neuroverse.models.graph import GraphDocument
 from neuroverse.models.result import ScanResult
 from neuroverse.scanner.pipeline import ScanProgress, scan_repository
@@ -251,7 +252,10 @@ def validate(
     )
 
 
-_SCHEMAS = {"scan-result": ScanResult, "graph-document": GraphDocument}
+_SCHEMAS: dict[str, type[NeuroModel]] = {
+    "scan-result": ScanResult,
+    "graph-document": GraphDocument,
+}
 
 
 @app.command()
@@ -327,9 +331,8 @@ def test(
     except NeuroverseError as exc:
         raise _fail(str(exc)) from exc
 
-    if not yes:
-        if not typer.confirm(f"Authorize executing {framework} tests in '{root}'?"):
-            raise _fail("Test execution cancelled (explicit authorization required).")
+    if not yes and not typer.confirm(f"Authorize executing {framework} tests in '{root}'?"):
+        raise _fail("Test execution cancelled (explicit authorization required).")
 
     try:
         fw = TestFramework(framework.lower())
@@ -427,7 +430,9 @@ def watch(
 def launch(
     path: PathArg = Path("."),
     port: Annotated[int, typer.Option("--port", help="Port to bind (0 for ephemeral).")] = 0,
-    no_browser: Annotated[bool, typer.Option("--no-browser", help="Do not open a browser tab.")] = False,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Do not open a browser tab.")
+    ] = False,
 ) -> None:
     """Launch the NEUROVERSE local engine and 3D Universe web interface."""
     import threading
@@ -464,7 +469,9 @@ def launch(
 
 @app.command(hidden=True)
 def serve(
-    ephemeral: Annotated[bool, typer.Option("--ephemeral", help="Bind to an ephemeral port.")] = True,
+    ephemeral: Annotated[
+        bool, typer.Option("--ephemeral", help="Bind to an ephemeral port.")
+    ] = True,
     port: Annotated[int, typer.Option("--port")] = 0,
 ) -> None:
     """Internal sidecar entrypoint used by the Tauri desktop shell."""

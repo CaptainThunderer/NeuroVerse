@@ -27,7 +27,9 @@ def _categorize_python_test(path: str, mod: ModuleInfo | None) -> TestCategory:
         imported_names = {imp.module for imp in mod.imports}
         if imported_tops & _E2E_INDICATORS:
             return TestCategory.E2E
-        if (imported_tops & _API_INDICATORS) or any("testclient" in n.lower() for n in imported_names):
+        if (imported_tops & _API_INDICATORS) or any(
+            "testclient" in n.lower() for n in imported_names
+        ):
             return TestCategory.API
     return TestCategory.UNIT
 
@@ -59,20 +61,20 @@ def discover_tests(
         name = PurePosixPath(f.path).name.lower()
         lower_path = f.path.lower()
 
-        is_py_test = (
-            f.language == "python"
-            and (
-                name.startswith("test_")
-                or name.endswith("_test.py")
-                or (f.role is FileRole.TEST and name != "__init__.py" and name != "conftest.py")
-            )
+        is_py_test = f.language == "python" and (
+            name.startswith("test_")
+            or name.endswith("_test.py")
+            or (f.role is FileRole.TEST and name != "__init__.py" and name != "conftest.py")
         )
         if is_py_test:
             mod = mod_by_path.get(f.path)
             framework = TestFramework.PYTEST
-            if mod is not None and any(imp.top_level == "unittest" for imp in mod.imports):
-                if not any(imp.top_level == "pytest" for imp in mod.imports):
-                    framework = TestFramework.UNITTEST
+            if (
+                mod is not None
+                and any(imp.top_level == "unittest" for imp in mod.imports)
+                and not any(imp.top_level == "pytest" for imp in mod.imports)
+            ):
+                framework = TestFramework.UNITTEST
             suites.append(
                 DiscoveredTestSuite(
                     framework=framework,
@@ -89,7 +91,11 @@ def discover_tests(
         )
         if is_js_test and not name.startswith("playwright.config"):
             if ".spec." in name or "e2e" in lower_path or has_playwright:
-                fw = TestFramework.PLAYWRIGHT if has_playwright or ".spec." in name else TestFramework.VITEST
+                fw = (
+                    TestFramework.PLAYWRIGHT
+                    if has_playwright or ".spec." in name
+                    else TestFramework.VITEST
+                )
                 cat = TestCategory.E2E if fw is TestFramework.PLAYWRIGHT else TestCategory.UNIT
             elif has_vitest:
                 fw = TestFramework.VITEST

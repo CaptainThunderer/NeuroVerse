@@ -14,13 +14,17 @@ def generate_markdown_report(result: ScanResult) -> str:
         f"- **Scanned at**: `{result.scanned_at.isoformat()}`",
         f"- **Root**: `{result.repository.root_path}`",
         f"- **Health**: `{result.health.status.value}`"
-        + (f" (Score: **{result.health.score}**/100)" if result.health.score is not None else " (No numeric score)"),
+        + (
+            f" (Score: **{result.health.score}**/100)"
+            if result.health.score is not None
+            else " (No numeric score)"
+        ),
         f"- **Summary**: {result.health.explanation}",
         "",
         "## Repository Metrics",
         "",
-        f"| Metric | Value |",
-        f"|---|---|",
+        "| Metric | Value |",
+        "|---|---|",
         f"| Files scanned | {result.stats.files_total} |",
         f"| Python modules | {result.stats.python_modules} |",
         f"| Dependencies | {result.stats.dependencies_total} |",
@@ -36,11 +40,19 @@ def generate_markdown_report(result: ScanResult) -> str:
     if result.frameworks:
         lines += ["## Detected Frameworks", ""]
         for fw in result.frameworks:
-            lines.append(f"- **{fw.name}** ({fw.language}, {fw.category}) — confidence: `{fw.confidence.value}`")
+            lines.append(
+                f"- **{fw.name}** ({fw.language}, {fw.category}) — "
+                f"confidence: `{fw.confidence.value}`"
+            )
         lines.append("")
 
     if result.health.dimensions:
-        lines += ["## Health Dimensions", "", "| Dimension | Status | Explanation |", "|---|---|---|"]
+        lines += [
+            "## Health Dimensions",
+            "",
+            "| Dimension | Status | Explanation |",
+            "|---|---|---|",
+        ]
         for d in result.health.dimensions:
             lines.append(f"| `{d.name}` | `{d.status.value}` | {d.explanation} |")
         lines.append("")
@@ -51,7 +63,8 @@ def generate_markdown_report(result: ScanResult) -> str:
             "## Latest Test Execution",
             "",
             f"- **Framework**: `{tr.framework.value}`",
-            f"- **Totals**: {tr.passed} passed, {tr.failed} failed, {tr.skipped} skipped, {tr.errors} errors ({tr.duration_seconds}s)",
+            f"- **Totals**: {tr.passed} passed, {tr.failed} failed, "
+            f"{tr.skipped} skipped, {tr.errors} errors ({tr.duration_seconds}s)",
             "",
         ]
 
@@ -69,11 +82,16 @@ def generate_markdown_report(result: ScanResult) -> str:
         lines += ["## Diagnostic Findings", ""]
         for f in result.findings:
             lines.append(f"### [{f.severity.value.upper()}] {f.title}")
-            lines.append(f"- **ID**: `{f.id}` | **Kind**: `{f.kind.value}` | **Confidence**: `{f.confidence.value}`")
+            lines.append(
+                f"- **ID**: `{f.id}` | **Kind**: `{f.kind.value}` | "
+                f"**Confidence**: `{f.confidence.value}`"
+            )
             lines.append(f"- {redact_secrets(f.message)}")
             for ev in f.evidence[:3]:
                 loc = f"{ev.path}:{ev.line}" if ev.path and ev.line else (ev.path or "repo")
-                lines.append(f"  - Evidence (`{ev.analyzer}` @ `{loc}`): {redact_secrets(ev.detail)}")
+                lines.append(
+                    f"  - Evidence (`{ev.analyzer}` @ `{loc}`): {redact_secrets(ev.detail)}"
+                )
             lines.append("")
     else:
         lines += ["## Diagnostic Findings", "", "No diagnostic findings were recorded.", ""]

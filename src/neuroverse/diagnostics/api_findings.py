@@ -11,7 +11,7 @@ import hashlib
 
 from neuroverse.models.common import Confidence, Evidence, EvidenceKind
 from neuroverse.models.findings import Finding, FindingKind, Severity
-from neuroverse.models.routes import ApiCall, ApiIntelligence, MatchStatus, RouteDef
+from neuroverse.models.routes import ApiCall, ApiIntelligence, ApiMatch, MatchStatus, RouteDef
 
 ANALYZER_CALLS = "js-api"
 ANALYZER_ROUTES = "python-routes"
@@ -62,7 +62,7 @@ def build_api_findings(api: ApiIntelligence) -> list[Finding]:
         findings[finding.id] = existing.model_copy(update={"evidence": merged, "node_ids": nodes})
 
     routes = {r.id: r for r in api.routes}
-    matches_by_call: dict[str, list] = {}
+    matches_by_call: dict[str, list[ApiMatch]] = {}
     matched_routes: set[str] = set()
     for match in api.matches:
         matches_by_call.setdefault(match.call_id, []).append(match)
@@ -102,8 +102,11 @@ def build_api_findings(api: ApiIntelligence) -> list[Finding]:
                     message=f"{_label(call)} is called from {call.file} but no discovered "
                     "backend route has that path. The route may be defined outside the "
                     "analyzed code or behind a proxy/prefix that was not detected."
-                    + (" The call's base URL is unresolved, so this is uncertain." if unsure
-                       else ""),
+                    + (
+                        " The call's base URL is unresolved, so this is uncertain."
+                        if unsure
+                        else ""
+                    ),
                     confidence=Confidence.LOW if call.base_unknown else call.confidence,
                     node_ids=[file_node],
                     evidence=[_call_evidence(call, f"{call.library} {_label(call)} has no match")],
@@ -115,8 +118,11 @@ def build_api_findings(api: ApiIntelligence) -> list[Finding]:
                 add(
                     Finding(
                         id=finding_id(
-                            FindingKind.METHOD_MISMATCH, call.file, call.method or "?",
-                            call.path, route.method,
+                            FindingKind.METHOD_MISMATCH,
+                            call.file,
+                            call.method or "?",
+                            call.path,
+                            route.method,
                         ),
                         kind=FindingKind.METHOD_MISMATCH,
                         severity=Severity.WARNING,
@@ -134,14 +140,16 @@ def build_api_findings(api: ApiIntelligence) -> list[Finding]:
 
     if api.calls:  # without any frontend calls, "unreferenced" would be pure noise
         for route in api.routes:
-            if route.id in matched_routes or any(
-                m.route_id == route.id for m in api.matches
-            ):
+            if route.id in matched_routes or any(m.route_id == route.id for m in api.matches):
                 continue
             add(
                 Finding(
-                    id=finding_id(FindingKind.UNREFERENCED_ROUTE, route.file,
-                                  route.method, route.normalized_path),
+                    id=finding_id(
+                        FindingKind.UNREFERENCED_ROUTE,
+                        route.file,
+                        route.method,
+                        route.normalized_path,
+                    ),
                     kind=FindingKind.UNREFERENCED_ROUTE,
                     severity=Severity.INFO,
                     title="Backend route is not called by the analyzed frontend",

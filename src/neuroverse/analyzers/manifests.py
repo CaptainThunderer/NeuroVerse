@@ -281,12 +281,14 @@ def _annotate_installed(deps: list[DependencyDecl], root: Path) -> None:
             pkg_json = nm_dir / dep.name / "package.json"
             if pkg_json.is_file() and not pkg_json.is_symlink():
                 try:
-                    data = json.loads(read_bytes_safe(pkg_json, 65536).decode("utf-8", errors="replace"))
-                    ver = data.get("version") if isinstance(data, dict) else None
+                    data = json.loads(
+                        read_bytes_safe(pkg_json, 65536).decode("utf-8", errors="replace")
+                    )
+                    ver_raw = data.get("version") if isinstance(data, dict) else None
                     deps[i] = dep.model_copy(
                         update={
                             "installed": True,
-                            "installed_version": str(ver) if isinstance(ver, str) else None,
+                            "installed_version": str(ver_raw) if isinstance(ver_raw, str) else None,
                         }
                     )
                 except (OSError, ValueError):
