@@ -1,0 +1,216 @@
+export type HealthStatus = "healthy" | "warning" | "failed" | "unknown" | "not_tested";
+export type VisualizationMode = "universe" | "explorer" | "diagnostic" | "timeline";
+
+export interface Evidence {
+  analyzer: string;
+  kind: string;
+  path?: string | null;
+  line?: number | null;
+  detail: string;
+  confidence: "high" | "medium" | "low";
+}
+
+export interface GraphNode {
+  id: string;
+  kind:
+    | "repository"
+    | "directory"
+    | "file"
+    | "module"
+    | "class"
+    | "function"
+    | "method"
+    | "dependency"
+    | "external_package"
+    | "framework"
+    | "route"
+    | "api_call";
+  label: string;
+  path?: string | null;
+  line?: number | null;
+  health: HealthStatus;
+  attributes: Record<string, string | number | boolean | null>;
+}
+
+export interface GraphEdge {
+  id: string;
+  kind:
+    | "contains"
+    | "imports"
+    | "imports_package"
+    | "calls"
+    | "inherits"
+    | "uses"
+    | "depends_on"
+    | "declares"
+    | "defines_route"
+    | "calls_api"
+    | "implements"
+    | "references";
+  source: string;
+  target: string;
+  confidence: "high" | "medium" | "low";
+  resolution_status?: "confirmed" | "heuristic" | "unresolved";
+  source_location?: string | null;
+  evidence: Evidence[];
+}
+
+export interface ArchitectureGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export interface SymbolInfo {
+  name: string;
+  kind: "class" | "function" | "method";
+  line: number;
+  end_line?: number | null;
+  parent?: string | null;
+  parameters?: string[];
+  bases?: string[];
+  calls?: string[];
+  references?: string[];
+}
+
+export interface ModuleInfo {
+  path: string;
+  name: string;
+  is_package: boolean;
+  is_entry_point: boolean;
+  symbols: SymbolInfo[];
+}
+
+export interface Finding {
+  id: string;
+  kind: string;
+  severity: "info" | "warning" | "error";
+  title: string;
+  message: string;
+  confidence: "high" | "medium" | "low";
+  node_ids: string[];
+  evidence: Evidence[];
+}
+
+export interface FeatureCluster {
+  id: string;
+  name: string;
+  kind: string;
+  module_paths: string[];
+  file_paths: string[];
+  route_ids: string[];
+  test_paths: string[];
+  finding_ids: string[];
+}
+
+export interface TestCaseResult {
+  id: string;
+  name: string;
+  file_path?: string | null;
+  line?: number | null;
+  status: "passed" | "failed" | "skipped" | "error";
+  duration_seconds: number;
+  failure_message?: string | null;
+  failure_category?: string | null;
+  node_id?: string | null;
+}
+
+export interface TestRunResult {
+  run_id: string;
+  framework: string;
+  started_at: string;
+  duration_seconds: number;
+  total: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  errors: number;
+  cases: TestCaseResult[];
+}
+
+export interface TestIntelligence {
+  discovered_suites: {
+    framework: string;
+    category: string;
+    path: string;
+    node_id?: string | null;
+    test_count_estimate: number;
+  }[];
+  latest_run?: TestRunResult | null;
+  regressions: {
+    test_id: string;
+    test_name: string;
+    kind: string;
+    previous_status?: string | null;
+    current_status: string;
+    message: string;
+  }[];
+}
+
+export interface ScanResult {
+  schema_version: string;
+  scanned_at: string;
+  repository: {
+    name: string;
+    root_path: string;
+    git?: { commit?: string | null; branch?: string | null } | null;
+  };
+  languages: { language: string; category: string; file_count: number; size_bytes: number }[];
+  frameworks: { name: string; slug: string; language: string; category: string }[];
+  modules: ModuleInfo[];
+  api: {
+    routes: { id: string; framework: string; method: string; path: string; file: string; line: number }[];
+    calls: { id: string; file: string; line: number; library: string; method?: string | null; path: string }[];
+    matches: { call_id: string; route_id: string; status: string; reason: string }[];
+  };
+  architecture: {
+    circular_dependencies: { cycle: string[]; node_ids: string[] }[];
+    undeclared_imports: string[];
+    unresolved_imports: string[];
+    features: FeatureCluster[];
+  };
+  tests: TestIntelligence;
+  findings: Finding[];
+  graph: ArchitectureGraph;
+  health: {
+    status: HealthStatus;
+    score?: number | null;
+    explanation: string;
+    dimensions: { name: string; status: HealthStatus; explanation: string }[];
+  };
+  stats: {
+    files_total: number;
+    python_modules: number;
+    routes: number;
+    api_calls: number;
+    findings: number;
+    dependencies_total: number;
+    graph_nodes: number;
+    graph_edges: number;
+    duration_seconds: number;
+  };
+}
+
+export interface ImpactReport {
+  target: string;
+  target_kind: string;
+  direct_dependents: string[];
+  transitive_dependents: string[];
+  affected_routes: string[];
+  affected_features: string[];
+  affected_tests: string[];
+  affected_node_ids: string[];
+  summary: string;
+}
+
+export interface SnapshotSummary {
+  id: string;
+  repo_path: string;
+  repo_name: string;
+  commit_sha?: string | null;
+  branch?: string | null;
+  scanned_at: string;
+  health_status: HealthStatus;
+  health_score?: number | null;
+  files_total: number;
+  findings_count: number;
+}

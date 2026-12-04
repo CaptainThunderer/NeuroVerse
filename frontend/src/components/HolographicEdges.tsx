@@ -1,0 +1,232 @@
+import React, { useEffect, useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
+import { Html, Line } from "@react-three/drei";
+import * as THREE from "three";
+import type { GraphEdge } from "../types/neuroverse";
+import type { AggregatedEdge } from "../utils/progressiveGraph";
+import type { NodePosition } from "../workers/layout.worker";
+import type { VisualQuality } from "./HolographicNodes";
+
+interface HolographicEdgesProps {
+  containmentEdges: GraphEdge[];
+  relationshipEdges: AggregatedEdge[];
+  positions: Record<string, NodePosition>;
+  quality: VisualQuality;
+  activeNodeId: string | null;
+  selectedAggEdgeId: string | null;
+  focusNeighbors: Set<string>;
+  onSelectAggEdge: (edge: AggregatedEdge) => void;
+}
+
+function buildCurvedPoints(
+  a: NodePosition,
+  b: NodePosition,
+  highQuality: boolean
+): { points: [number, number, number][]; mid: [number, number, number]; ctrl: THREE.Vector3 } {
+  const va = new THREE.Vector3(a.x, a.y, a.z);
+  const vb = new THREE.Vector3(b.x, b.y, b.z);
+  const midVec = va.clone().add(vb).multiplyScalar(0.5);
+  const dist = va.distanceTo(vb);
+  // Subtle upward/outward arc proportional to distance so overlapping edges separate in 3D
+  const lift = Math.min(3.5, dist * 0.14);
+  const ctrl = midVec.clone().add(new THREE.Vector3(0, lift, 0));
+
+  if (!highQuality || dist < 1.5) {
+    return {
+      points: [
+        [a.x, a.y, a.z],
+        [b.x, b.y, b.z],
+      ],
+      mid: [midVec.x, midVec.y, midVec.z],
+      ctrl,
+    };
+  }
+
+  const curve = new THREE.QuadraticBezierCurve3(va, ctrl, vb);
+  const sampled = curve.getPoints(14).map((p): [number, number, number] => [p.x, p.y, p.z]);
+  const midSample = curve.getPoint(0.5);
+  return {
+    points: sampled,
+    mid: [midSample.x, midSample.y, midSample.z],
+    ctrl,
+  };
+}
+
+function PulsePackets({
+  activeCurves,
+}: {
+  activeCurves: { a: NodePosition; b: NodePosition; ctrl: THREE.Vector3; color: string }[];
+}) {
+  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const pulseGeom = useMemo(() => new THREE.SphereGeometry(0.14, 10, 10), []);
+  const scratchA = useRef(new THREE.Vector3());
+  const scratchB = useRef(new THREE.Vector3());
+
+  useEffect(() => {
+    return () => {
+      pulseGeom.dispose();
+    };
+  }, [pulseGeom]);
+
+  useFrame(({ clock }) => {
+    const tBase = clock.getElapsedTime() * 0.55;
+    for (let i = 0; i < activeCurves.length; i++) {
+      const mesh = meshRefs.current[i];
+      const c = activeCurves[i];
+      if (!mesh || !c) continue;
+      const t = (tBase + i * 0.17) % 1;
+      const inv = 1 - t;
+      // Quadratic Bezier evaluation without allocating Vector3
+      scratchA.current.set(c.a.x, c.a.y, c.a.z).multiplyScalar(inv * inv);
+      scratchB.current.copy(c.ctrl).multiplyScalar(2 * inv * t);
+      scratchA.current.add(scratchB.current);
+      scratchB.current.set(c.b.x, c.b.y, c.b.z).multiplyScalar(t * t);
+      scratchA.current.add(scratchB.current);
+      mesh.position.copy(scratchA.current);
+    }
+  });
+
+  return (
+    <>
+      {activeCurves.map((c, idx) => (
+        <mesh
+          key={idx}
+          ref={(el) => {
+            meshRefs.current[idx] = el;
+          }}
+          geometry={pulseGeom}
+        >
+          <meshBasicMaterial color={c.color} transparent opacity={0.95} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+export const HolographicEdges: React.FC<HolographicEdgesProps> = React.memo(
+  function HolographicEdges({
+    containmentEdges,
+    relationshipEdges,
+    positions,
+    quality,
+    activeNodeId,
+    selectedAggEdgeId,
+    focusNeighbors,
+    onSelectAggEdge,
+  }) {
+    const showMidpointBadges = relationshipEdges.length <= 28;
+    const highQuality = quality === "high";
+
+    const activeCurves: { a: NodePosition; b: NodePosition; ctrl: THREE.Vector3; color: string }[] = [];
+
+    const renderedRelEdges = relationshipEdges.slice(0, 600).map((agg) => {
+      const a = positions[agg.source];
+      const b = positions[agg.target];
+      if (!a || !b) return null;
+
+      const isOutgoing = activeNodeId !== null && agg.source === activeNodeId;
+      const isIncoming = activeNodeId !== null && agg.target === activeNodeId;
+      const isDirect = isOutgoing || isIncoming;
+      const isSelectedAgg = agg.id === selectedAggEdgeId;
+      const isInFocus =
+        activeNodeId !== null &&
+        (isDirect || (focusNeighbors.has(agg.source) && focusNeighbors.has(agg.target)));
+
+      const primaryKind = agg.kinds[0] || "imports";
+      let color =
+        primaryKind === "calls_api"
+          ? "#00f0ff"
+          : primaryKind === "defines_route"
+            ? "#2dd4bf"
+            : primaryKind === "inherits"
+              ? "#34d399"
+              : primaryKind === "calls" || primaryKind === "references"
+                ? "#fbbf24"
+                : primaryKind === "imports"
+                  ? "#818cf8"
+                  : primaryKind === "imports_package" || primaryKind === "depends_on"
+                    ? "#a855f7"
+                    : "#38bdf8";
+
+      if (isSelectedAgg) color = "#22d3ee";
+      else if (isOutgoing) color = "#00f0ff";
+      else if (isIncoming) color = "#c084fc";
+
+      const isDashed =
+        !agg.isAggregated &&
+        (agg.edges[0]?.resolution_status === "heuristic" ||
+          primaryKind === "imports_package" ||
+          primaryKind === "depends_on");
+
+      const baseWidth = agg.count > 1 ? Math.min(4.2, 1.4 + Math.log2(agg.count) * 0.7) : 1.35;
+      const opacity = isSelectedAgg || isDirect ? 0.96 : isInFocus ? 0.6 : activeNodeId ? 0.1 : 0.62;
+
+      const { points, mid, ctrl } = buildCurvedPoints(a, b, highQuality);
+
+      if (highQuality && (isDirect || isSelectedAgg) && activeCurves.length < 24) {
+        activeCurves.push({ a, b, ctrl, color });
+      }
+
+      return (
+        <group key={agg.id}>
+          <Line
+            points={points}
+            color={color}
+            lineWidth={isSelectedAgg || isDirect ? Math.max(2.5, baseWidth) : baseWidth}
+            dashed={isDashed}
+            dashSize={0.55}
+            gapSize={0.3}
+            transparent
+            opacity={opacity}
+          />
+          {agg.count > 1 && (showMidpointBadges || isDirect || isSelectedAgg) && (
+            <Html center zIndexRange={[10, 0]} position={mid}>
+              <button
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  onSelectAggEdge(agg);
+                }}
+                title={`${agg.source} → ${agg.target} (${agg.count} relationships: ${agg.kinds.join(", ")})`}
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
+                  isSelectedAgg
+                    ? "bg-cyan-400 text-slate-950 border-cyan-100"
+                    : "bg-slate-900/90 text-cyan-300 border-cyan-500/45 hover:border-cyan-300 hover:bg-slate-800"
+                }`}
+              >
+                {agg.count}
+              </button>
+            </Html>
+          )}
+        </group>
+      );
+    });
+
+    return (
+      <>
+        {containmentEdges.slice(0, 800).map((ed) => {
+          const a = positions[ed.source];
+          const b = positions[ed.target];
+          if (!a || !b) return null;
+          const isDirect =
+            activeNodeId !== null && (ed.source === activeNodeId || ed.target === activeNodeId);
+          const opacity = isDirect ? 0.88 : activeNodeId ? 0.1 : 0.36;
+          return (
+            <Line
+              key={ed.id}
+              points={[
+                [a.x, a.y, a.z],
+                [b.x, b.y, b.z],
+              ]}
+              color={isDirect ? "#38bdf8" : "#334155"}
+              lineWidth={isDirect ? 1.8 : 1}
+              transparent
+              opacity={opacity}
+            />
+          );
+        })}
+        {renderedRelEdges}
+        {highQuality && activeCurves.length > 0 && <PulsePackets activeCurves={activeCurves} />}
+      </>
+    );
+  }
+);

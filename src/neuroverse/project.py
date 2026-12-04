@@ -1,0 +1,106 @@
+"""High-level public Python API for NEUROVERSE."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from neuroverse.config import ScanConfig
+from neuroverse.intelligence.impact import analyze_impact
+from neuroverse.models.findings import Finding
+from neuroverse.models.graph import ArchitectureGraph
+from neuroverse.models.health import HealthSummary
+from neuroverse.models.intelligence import ImpactReport
+from neuroverse.models.result import ScanResult
+from neuroverse.models.routes import ApiIntelligence
+from neuroverse.models.testing import TestFramework, TestRunResult
+from neuroverse.reports import generate_markdown_report
+from neuroverse.scanner.paths import resolve_root
+from neuroverse.scanner.pipeline import ProgressCallback, scan_repository
+from neuroverse.storage.db import HistoryStore, default_db_path
+from neuroverse.testing.regression import build_test_findings, compare_test_runs
+from neuroverse.testing.runner import run_tests as execute_tests
+
+
+class Neuroverse:
+    """A software repository to analyze, inspect, and visualize.
+
+    >>> project = Neuroverse("./my-project")  # doctest: +SKIP
+    >>> scan = project.scan()                 # doctest: +SKIP
+    >>> diagnostics = project.diagnose()      # doctest: +SKIP
+    """
+
+    def __init__(
+        self,
+        path: str | os.PathLike[str],
+        config: ScanConfig | None = None,
+    ) -> None:
+        self.config = config or ScanConfig()
+        self.root: Path = resolve_root(path, allow_broad_root=self.config.allow_broad_root)
+        self._last_scan: ScanResult | None = None
+
+    def scan(self, *, progress: ProgressCallback | None = None) -> ScanResult:
+        """Scan the repository (read-only) and return the structured result."""
+        self._last_scan = scan_repository(self.root, self.config, progress=progress)
+        return self._last_scan
+
+    def _ensure_scan(self) -> ScanResult:
+        return self._last_scan if self._last_scan is not None else self.scan()
+
+    def diagnose(self, *, progress: ProgressCallback | None = None) -> list[Finding]:
+        """Run a scan and return all evidence-backed diagnostic findings."""
+        return self.scan(progress=progress).findings
+
+    def routes(self) -> ApiIntelligence:
+        """Return discovered backend routes, frontend API calls, and matches."""
+        return self._ensure_scan().api
+
+    def graph(self) -> ArchitectureGraph:
+        """Return the evidence-backed architecture graph."""
+        return self._ensure_scan().graph
+
+    def health(self) -> HealthSummary:
+        """Return the conservative repository health summary."""
+        return self._ensure_scan().health
+
+    def impact(self, target: str) -> ImpactReport:
+        """Analyze what modules, routes, features, and tests are affected by changing ``target``."""
+        return analyze_impact(self._ensure_scan(), target)
+
+    def run_tests(
+        self,
+        *,
+        authorized: bool = False,
+        framework: TestFramework = TestFramework.PYTEST,
+        target: str | None = None,
+        timeout_seconds: int = 120,
+        save_history: bool = True,
+        save_as_baseline: bool = False,
+    ) -> TestRunResult:
+        """Execute tests in a controlled subprocess. Requires ``authorized=True``."""
+        run = execute_tests(
+            self.root,
+            authorized=authorized,
+            framework=framework,
+            target=target,
+            timeout_seconds=timeout_seconds,
+        )
+        if save_history:
+            store = HistoryStore(default_db_path(self.root))
+            baseline = store.get_baseline_test_run(str(self.root))
+            regressions = compare_test_runs(run, baseline)
+            store.save_test_run(str(self.root), run, as_baseline=save_as_baseline)
+            if self._last_scan is not None:
+                extra_findings = build_test_findings(run, regressions)
+                self._last_scan = self._last_scan.model_copy(
+                    update={"findings": self._last_scan.findings + extra_findings}
+                )
+        return run
+
+    def report(self) -> str:
+        """Generate a Markdown diagnostic report for the repository."""
+        return generate_markdown_report(self._ensure_scan())
+
+
+# Backwards-compatible alias from M1/M2
+Neuron = Neuroverse

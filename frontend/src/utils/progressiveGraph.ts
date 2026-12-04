@@ -1,0 +1,329 @@
+import type { ArchitectureGraph, GraphEdge, GraphNode } from "../types/neuroverse";
+
+export type ProgressiveLevel = 1 | 2 | 3 | 4;
+
+export const DEPS_GROUP_ID = "__group__:deps";
+export const ROUTES_GROUP_ID = "__group__:routes";
+
+export interface AggregatedEdge {
+  id: string;
+  source: string;
+  target: string;
+  count: number;
+  edges: GraphEdge[];
+  kinds: string[];
+  isAggregated: boolean;
+}
+
+export interface ProgressiveView {
+  level: ProgressiveLevel;
+  levelLabel: string;
+  nodes: GraphNode[];
+  containmentEdges: GraphEdge[];
+  relationshipEdges: AggregatedEdge[];
+  rawToRepresentative: Map<string, string>;
+}
+
+const SYMBOL_KINDS = new Set<GraphNode["kind"]>(["class", "function", "method", "api_call"]);
+const DEP_KINDS = new Set<GraphNode["kind"]>(["dependency", "external_package"]);
+
+export function computeProgressiveView(
+  graph: ArchitectureGraph,
+  options: {
+    expandedIds: Set<string>;
+    focusScopeId: string | null;
+    selectedNodeId: string | null;
+    isolateSelected: boolean;
+    hopDepth: 1 | 2;
+    searchQuery: string;
+  }
+): ProgressiveView {
+  const { expandedIds, focusScopeId, selectedNodeId, isolateSelected, hopDepth, searchQuery } = options;
+  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+
+  // Build containment tree
+  const parentOf = new Map<string, string>();
+  const childrenOf = new Map<string, string[]>();
+  for (const e of graph.edges) {
+    if (e.kind === "contains") {
+      parentOf.set(e.target, e.source);
+      const list = childrenOf.get(e.source) || [];
+      list.push(e.target);
+      childrenOf.set(e.source, list);
+    }
+  }
+
+  // Determine active Level (1..4)
+  const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) : null;
+  const focusNode = focusScopeId ? nodeMap.get(focusScopeId) : null;
+
+  let level: ProgressiveLevel = 1;
+  let levelLabel = "Level 1: Universe Overview";
+  if (
+    selectedNode &&
+    (SYMBOL_KINDS.has(selectedNode.kind) ||
+      selectedNode.kind === "route" ||
+      selectedNode.kind === "module" ||
+      selectedNode.kind === "file")
+  ) {
+    level = 4;
+    levelLabel = "Level 4: Relationship Inspection";
+  } else if (
+    (focusNode && (focusNode.kind === "file" || focusNode.kind === "module" || focusNode.kind === "class")) ||
+    Array.from(expandedIds).some((id) => {
+      const n = nodeMap.get(id);
+      return n && (n.kind === "file" || n.kind === "module" || n.kind === "class");
+    })
+  ) {
+    level = 3;
+    levelLabel = "Level 3: File & Symbol Exploration";
+  } else if (focusScopeId || expandedIds.size > 0) {
+    level = 2;
+    levelLabel = "Level 2: Subsystem Exploration";
+  }
+
+  // Compute visible node IDs
+  const visibleIds = new Set<string>();
+  if (nodeMap.has("repo")) visibleIds.add("repo");
+
+  // Frameworks are always visible in overview
+  for (const n of graph.nodes) {
+    if (n.kind === "framework") visibleIds.add(n.id);
+  }
+
+  // Top-level children of repo
+  for (const cid of childrenOf.get("repo") || []) {
+    const child = nodeMap.get(cid);
+    if (child && !SYMBOL_KINDS.has(child.kind)) {
+      visibleIds.add(cid);
+    }
+  }
+
+  // Expand any explicitly expanded directories/files/classes + focusScopeId ancestors
+  const toExpand = new Set<string>(expandedIds);
+  if (focusScopeId) {
+    let cur: string | undefined = focusScopeId;
+    while (cur) {
+      toExpand.add(cur);
+      cur = parentOf.get(cur);
+    }
+  }
+
+  for (const eid of toExpand) {
+    if (eid === DEPS_GROUP_ID || eid === ROUTES_GROUP_ID) continue;
+    const enode = nodeMap.get(eid);
+    if (!enode) continue;
+    visibleIds.add(eid);
+    for (const cid of childrenOf.get(eid) || []) {
+      const child = nodeMap.get(cid);
+      if (!child) continue;
+      // Expanding a directory reveals child dirs + files/modules (not symbols yet)
+      if (enode.kind === "directory" && SYMBOL_KINDS.has(child.kind)) continue;
+      visibleIds.add(cid);
+    }
+  }
+
+  // Dependencies group vs expanded dependencies
+  const depNodes = graph.nodes.filter((n) => DEP_KINDS.has(n.kind));
+  const depsExpanded = expandedIds.has(DEPS_GROUP_ID);
+  const virtualNodes: GraphNode[] = [];
+  if (depNodes.length > 0) {
+    if (depsExpanded) {
+      depNodes.forEach((d) => visibleIds.add(d.id));
+    } else {
+      virtualNodes.push({
+        id: DEPS_GROUP_ID,
+        kind: "dependency",
+        label: `Dependencies (${depNodes.length})`,
+        path: null,
+        health: "unknown",
+        attributes: { count: depNodes.length, group: true },
+      });
+    }
+  }
+
+  // API Routes group vs expanded routes
+  const routeNodes = graph.nodes.filter((n) => n.kind === "route");
+  const routesExpanded = expandedIds.has(ROUTES_GROUP_ID);
+  if (routeNodes.length > 0) {
+    if (routesExpanded) {
+      routeNodes.forEach((r) => visibleIds.add(r.id));
+    } else {
+      virtualNodes.push({
+        id: ROUTES_GROUP_ID,
+        kind: "route",
+        label: `API Routes (${routeNodes.length})`,
+        path: null,
+        health: "unknown",
+        attributes: { count: routeNodes.length, group: true },
+      });
+    }
+  }
+
+  // Search matches (if >= 2 chars) always reveal the matching node + its parent chain
+  const q = searchQuery.trim().toLowerCase();
+  if (q.length >= 2) {
+    let matchCount = 0;
+    for (const n of graph.nodes) {
+      if (n.label.toLowerCase().includes(q) || (n.path || "").toLowerCase().includes(q)) {
+        visibleIds.add(n.id);
+        let p = parentOf.get(n.id);
+        while (p) {
+          visibleIds.add(p);
+          p = parentOf.get(p);
+        }
+        matchCount++;
+        if (matchCount >= 20) break;
+      }
+    }
+  }
+
+  // Selected node + 1-hop / 2-hop neighbors are always revealed for Level 4 inspection
+  if (selectedNodeId && nodeMap.has(selectedNodeId)) {
+    visibleIds.add(selectedNodeId);
+    const hop1 = new Set<string>();
+    for (const e of graph.edges) {
+      if (e.source === selectedNodeId) hop1.add(e.target);
+      if (e.target === selectedNodeId) hop1.add(e.source);
+    }
+    hop1.forEach((id) => visibleIds.add(id));
+    if (hopDepth === 2) {
+      for (const e of graph.edges) {
+        if (hop1.has(e.source)) visibleIds.add(e.target);
+        if (hop1.has(e.target)) visibleIds.add(e.source);
+      }
+    }
+  }
+
+  // Isolate mode: keep only selectedNodeId and its 1-hop/2-hop neighbors
+  let finalNodeIds = visibleIds;
+  if (isolateSelected && selectedNodeId) {
+    const iso = new Set<string>([selectedNodeId]);
+    const hop1 = new Set<string>();
+    for (const e of graph.edges) {
+      if (e.source === selectedNodeId) hop1.add(e.target);
+      if (e.target === selectedNodeId) hop1.add(e.source);
+    }
+    hop1.forEach((id) => iso.add(id));
+    if (hopDepth === 2) {
+      for (const e of graph.edges) {
+        if (hop1.has(e.source)) iso.add(e.target);
+        if (hop1.has(e.target)) iso.add(e.source);
+      }
+    }
+    finalNodeIds = iso;
+  }
+
+  // Map every raw node in graph.nodes to its visible representative
+  const rawToRepresentative = new Map<string, string>();
+  for (const n of graph.nodes) {
+    if (finalNodeIds.has(n.id)) {
+      rawToRepresentative.set(n.id, n.id);
+      continue;
+    }
+    if (DEP_KINDS.has(n.kind) && !depsExpanded && depNodes.length > 0 && !isolateSelected) {
+      rawToRepresentative.set(n.id, DEPS_GROUP_ID);
+      continue;
+    }
+    if (n.kind === "route" && !routesExpanded && routeNodes.length > 0 && !isolateSelected) {
+      rawToRepresentative.set(n.id, ROUTES_GROUP_ID);
+      continue;
+    }
+    let cur = parentOf.get(n.id);
+    while (cur && !finalNodeIds.has(cur)) {
+      cur = parentOf.get(cur);
+    }
+    if (cur && finalNodeIds.has(cur)) {
+      rawToRepresentative.set(n.id, cur);
+    }
+  }
+
+  const visibleNodes: GraphNode[] = [
+    ...graph.nodes.filter((n) => finalNodeIds.has(n.id)),
+    ...(isolateSelected ? [] : virtualNodes),
+  ];
+  const visibleNodeSet = new Set(visibleNodes.map((n) => n.id));
+
+  // Visible containment edges
+  const containmentEdges: GraphEdge[] = graph.edges.filter(
+    (e) => e.kind === "contains" && visibleNodeSet.has(e.source) && visibleNodeSet.has(e.target)
+  );
+  if (!isolateSelected && visibleNodeSet.has(DEPS_GROUP_ID) && visibleNodeSet.has("repo")) {
+    containmentEdges.push({
+      id: `contains:repo->${DEPS_GROUP_ID}`,
+      kind: "contains",
+      source: "repo",
+      target: DEPS_GROUP_ID,
+      confidence: "high",
+      resolution_status: "confirmed",
+      evidence: [
+        {
+          analyzer: "progressive-view",
+          kind: "filesystem",
+          detail: `Aggregated ${depNodes.length} dependencies`,
+          confidence: "high",
+        },
+      ],
+    });
+  }
+  if (!isolateSelected && visibleNodeSet.has(ROUTES_GROUP_ID) && visibleNodeSet.has("repo")) {
+    containmentEdges.push({
+      id: `contains:repo->${ROUTES_GROUP_ID}`,
+      kind: "contains",
+      source: "repo",
+      target: ROUTES_GROUP_ID,
+      confidence: "high",
+      resolution_status: "confirmed",
+      evidence: [
+        {
+          analyzer: "progressive-view",
+          kind: "ast",
+          detail: `Aggregated ${routeNodes.length} API routes`,
+          confidence: "high",
+        },
+      ],
+    });
+  }
+
+  // Aggregate non-containment relationship edges between visible representatives
+  const buckets = new Map<string, { source: string; target: string; edges: GraphEdge[] }>();
+  for (const e of graph.edges) {
+    if (e.kind === "contains") continue;
+    const repSrc = rawToRepresentative.get(e.source);
+    const repTgt = rawToRepresentative.get(e.target);
+    if (!repSrc || !repTgt || repSrc === repTgt) continue;
+    if (!visibleNodeSet.has(repSrc) || !visibleNodeSet.has(repTgt)) continue;
+    const key = `${repSrc}->${repTgt}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { source: repSrc, target: repTgt, edges: [] };
+      buckets.set(key, b);
+    }
+    b.edges.push(e);
+  }
+
+  const relationshipEdges: AggregatedEdge[] = [];
+  for (const [key, b] of buckets.entries()) {
+    const kinds = Array.from(new Set(b.edges.map((e) => e.kind))).sort();
+    const isAggregated = b.edges.length > 1 || b.source.startsWith("__group__:") || b.target.startsWith("__group__:");
+    relationshipEdges.push({
+      id: `agg:${key}`,
+      source: b.source,
+      target: b.target,
+      count: b.edges.length,
+      edges: b.edges,
+      kinds,
+      isAggregated,
+    });
+  }
+  relationshipEdges.sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+
+  return {
+    level,
+    levelLabel,
+    nodes: visibleNodes,
+    containmentEdges,
+    relationshipEdges,
+    rawToRepresentative,
+  };
+}

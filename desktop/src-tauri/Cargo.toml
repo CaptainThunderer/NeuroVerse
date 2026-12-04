@@ -1,0 +1,19 @@
+[package]
+name = "neuroverse-desktop"
+version = "0.2.0"
+description = "NEUROVERSE — AI-Powered 3D Software Repository Intelligence"
+authors = ["NEUROVERSE Contributors"]
+edition = "2021"
+
+[lib]
+name = "neuroverse_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

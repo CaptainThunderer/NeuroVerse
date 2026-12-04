@@ -1,0 +1,400 @@
+"""FastAPI application and WebSocket hub for NEUROVERSE."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import socket
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from neuroverse._version import __version__
+from neuroverse.config import ScanConfig
+from neuroverse.errors import AuthorizationError, NeuroverseError
+from neuroverse.graph.builder import build_graph
+from neuroverse.health.summary import compute_health
+from neuroverse.intelligence.impact import analyze_impact
+from neuroverse.models.result import ScanResult
+from neuroverse.models.testing import TestFramework, TestIntelligence
+from neuroverse.reports import generate_markdown_report
+from neuroverse.scanner.paths import resolve_root
+from neuroverse.scanner.pipeline import ScanProgress, scan_repository
+from neuroverse.server.auth import (
+    generate_session_token,
+    make_token_dependency,
+    validate_websocket,
+)
+from neuroverse.storage.db import HistoryStore, default_db_path
+from neuroverse.testing.regression import build_test_findings, compare_test_runs
+from neuroverse.testing.runner import run_tests
+from neuroverse.watcher import RepositoryWatcher
+
+logger = logging.getLogger(__name__)
+
+
+class ScanRequest(BaseModel):
+    path: str
+    respect_gitignore: bool = True
+    extra_excludes: list[str] = []
+
+
+class ImpactRequest(BaseModel):
+    target: str
+
+
+class TestRunRequest(BaseModel):
+    authorized: bool = False
+    framework: TestFramework = TestFramework.PYTEST
+    target: str | None = None
+    timeout_seconds: int = 120
+    save_as_baseline: bool = False
+
+
+class WatchRequest(BaseModel):
+    path: str | None = None
+
+
+class ServerState:
+    def __init__(self, session_token: str, initial_repo: str | None = None) -> None:
+        self.session_token = session_token
+        self.repo_path: Path | None = resolve_root(initial_repo) if initial_repo else None
+        self.latest_result: ScanResult | None = None
+        self.watcher: RepositoryWatcher | None = None
+        self.ws_clients: set[WebSocket] = set()
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    def store(self) -> HistoryStore | None:
+        if self.repo_path is None:
+            return None
+        return HistoryStore(default_db_path(self.repo_path))
+
+    async def broadcast(self, event: str, payload: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        message = {"event": event, "data": payload}
+        for ws in list(self.ws_clients):
+            try:
+                await ws.send_json(message)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.ws_clients.discard(ws)
+
+    def broadcast_threadsafe(self, event: str, payload: dict[str, Any]) -> None:
+        if self.loop is not None and self.loop.is_running():
+            asyncio.run_coroutine_threadsafe(self.broadcast(event, payload), self.loop)
+
+    def stop_watcher(self) -> None:
+        if self.watcher is not None:
+            try:
+                self.watcher.stop()
+            finally:
+                self.watcher = None
+
+
+def create_app(
+    *,
+    session_token: str | None = None,
+    initial_repo: str | None = None,
+    static_dir: Path | None = None,
+) -> FastAPI:
+    token = session_token or generate_session_token()
+    state = ServerState(session_token=token, initial_repo=initial_repo)
+    require_token = make_token_dependency(token)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        state.loop = asyncio.get_running_loop()
+        yield
+        state.stop_watcher()
+
+    app = FastAPI(title="NEUROVERSE Local Engine API", version=__version__, lifespan=lifespan)
+    app.state.nv = state
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"^(https?://(127\.0\.0\.1|localhost)(:\d+)?|tauri://localhost|https?://tauri\.localhost)$",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/api/health")
+    async def api_health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "version": __version__,
+            "repo_path": str(state.repo_path) if state.repo_path else None,
+            "has_scan": state.latest_result is not None,
+        }
+
+    @app.post("/api/scan", dependencies=[Depends(require_token)])
+    async def api_scan(req: ScanRequest) -> dict[str, Any]:
+        try:
+            root = resolve_root(req.path)
+        except NeuroverseError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        state.repo_path = root
+        cfg = ScanConfig(
+            respect_gitignore=req.respect_gitignore,
+            extra_excludes=req.extra_excludes,
+        )
+
+        def on_progress(p: ScanProgress) -> None:
+            state.broadcast_threadsafe(
+                "scan_progress",
+                {"stage": p.stage, "completed": p.completed, "total": p.total},
+            )
+
+        try:
+            result = await asyncio.to_thread(scan_repository, root, cfg, progress=on_progress)
+        except NeuroverseError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        state.latest_result = result
+        store = state.store()
+        snap_id = store.save_snapshot(result) if store else None
+        await state.broadcast(
+            "scan_completed",
+            {
+                "snapshot_id": snap_id,
+                "repository": result.repository.name,
+                "health": result.health.status.value,
+                "findings": len(result.findings),
+            },
+        )
+        return {"snapshot_id": snap_id, "result": result.model_dump(mode="json")}
+
+    @app.get("/api/scan/latest", dependencies=[Depends(require_token)])
+    async def api_scan_latest() -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="No scan has been run in this session.")
+        return {"result": state.latest_result.model_dump(mode="json")}
+
+    @app.post("/api/impact", dependencies=[Depends(require_token)])
+    async def api_impact(req: ImpactRequest) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="Run a scan before requesting impact analysis.")
+        report = analyze_impact(state.latest_result, req.target)
+        return report.model_dump(mode="json")
+
+    @app.post("/api/tests/run", dependencies=[Depends(require_token)])
+    async def api_tests_run(req: TestRunRequest) -> dict[str, Any]:
+        if not req.authorized:
+            raise HTTPException(
+                status_code=403,
+                detail="Explicit user authorization (authorized=true) is required to run tests.",
+            )
+        if state.repo_path is None:
+            raise HTTPException(status_code=400, detail="Select and scan a repository first.")
+
+        await state.broadcast("test_started", {"framework": req.framework.value})
+        try:
+            run_result = await asyncio.to_thread(
+                run_tests,
+                state.repo_path,
+                authorized=True,
+                framework=req.framework,
+                target=req.target,
+                timeout_seconds=req.timeout_seconds,
+            )
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except NeuroverseError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        store = state.store()
+        baseline = store.get_baseline_test_run(str(state.repo_path)) if store else None
+        regressions = compare_test_runs(run_result, baseline)
+        if store:
+            store.save_test_run(str(state.repo_path), run_result, as_baseline=req.save_as_baseline)
+
+        if state.latest_result is not None:
+            test_findings = build_test_findings(run_result, regressions)
+            static_findings = [
+                f
+                for f in state.latest_result.findings
+                if f.kind.value not in ("test-failure", "test-regression")
+            ]
+            combined_findings = static_findings + test_findings
+            new_graph = build_graph(
+                state.latest_result.repository.name,
+                state.latest_result.files,
+                state.latest_result.modules,
+                state.latest_result.dependencies,
+                state.latest_result.frameworks,
+                api=state.latest_result.api,
+                findings=combined_findings,
+            )
+            new_health = compute_health(
+                combined_findings,
+                api_analyzed=bool(state.latest_result.api.routes or state.latest_result.api.calls),
+                dependency_analyzed=bool(state.latest_result.modules),
+                tests_passed=run_result.passed,
+                tests_failed=run_result.failed + run_result.errors,
+                tests_total=run_result.total,
+            )
+            new_tests = TestIntelligence(
+                discovered_suites=state.latest_result.tests.discovered_suites,
+                latest_run=run_result,
+                regressions=regressions,
+                baseline_run_id=baseline.run_id if baseline else run_result.run_id,
+            )
+            state.latest_result = state.latest_result.model_copy(
+                update={
+                    "tests": new_tests,
+                    "findings": combined_findings,
+                    "graph": new_graph,
+                    "health": new_health,
+                    "stats": state.latest_result.stats.model_copy(
+                        update={
+                            "findings": len(combined_findings),
+                            "graph_nodes": len(new_graph.nodes),
+                            "graph_edges": len(new_graph.edges),
+                        }
+                    ),
+                }
+            )
+
+        await state.broadcast(
+            "test_completed",
+            {
+                "run_id": run_result.run_id,
+                "passed": run_result.passed,
+                "failed": run_result.failed,
+                "total": run_result.total,
+                "regressions": len(regressions),
+            },
+        )
+        return {
+            "run": run_result.model_dump(mode="json"),
+            "regressions": [r.model_dump(mode="json") for r in regressions],
+            "result": state.latest_result.model_dump(mode="json") if state.latest_result else None,
+        }
+
+    @app.get("/api/history", dependencies=[Depends(require_token)])
+    async def api_history() -> dict[str, Any]:
+        store = state.store()
+        if store is None:
+            return {"snapshots": [], "test_runs": []}
+        snaps = [
+            {
+                "id": s.id,
+                "repo_path": s.repo_path,
+                "repo_name": s.repo_name,
+                "commit_sha": s.commit_sha,
+                "branch": s.branch,
+                "scanned_at": s.scanned_at,
+                "health_status": s.health_status,
+                "health_score": s.health_score,
+                "files_total": s.files_total,
+                "findings_count": s.findings_count,
+            }
+            for s in store.list_snapshots(str(state.repo_path))
+        ]
+        runs = store.list_test_runs(str(state.repo_path))
+        return {"snapshots": snaps, "test_runs": runs}
+
+    @app.get("/api/history/diff", dependencies=[Depends(require_token)])
+    async def api_history_diff(
+        older_id: str = Query(...), newer_id: str = Query(...)
+    ) -> dict[str, Any]:
+        store = state.store()
+        if store is None:
+            raise HTTPException(status_code=404, detail="No history store active.")
+        diff = store.diff_snapshots(older_id, newer_id)
+        if diff is None:
+            raise HTTPException(status_code=404, detail="One or both snapshot IDs were not found.")
+        return diff
+
+    @app.get("/api/history/{snapshot_id}", dependencies=[Depends(require_token)])
+    async def api_history_get(snapshot_id: str) -> dict[str, Any]:
+        store = state.store()
+        if store is None:
+            raise HTTPException(status_code=404, detail="No history store active.")
+        snap = store.get_snapshot(snapshot_id)
+        if snap is None:
+            raise HTTPException(status_code=404, detail="Snapshot not found.")
+        return {"result": snap.model_dump(mode="json")}
+
+    @app.post("/api/watch/start", dependencies=[Depends(require_token)])
+    async def api_watch_start(req: WatchRequest) -> dict[str, Any]:
+        target = resolve_root(req.path) if req.path else state.repo_path
+        if target is None:
+            raise HTTPException(status_code=400, detail="No repository path specified.")
+        state.stop_watcher()
+
+        def on_change(paths: list[str]) -> None:
+            state.broadcast_threadsafe("files_changed", {"paths": paths})
+
+        state.watcher = RepositoryWatcher(target, on_change)
+        state.watcher.start()
+        return {"watching": True, "path": str(target)}
+
+    @app.post("/api/watch/stop", dependencies=[Depends(require_token)])
+    async def api_watch_stop() -> dict[str, Any]:
+        state.stop_watcher()
+        return {"watching": False}
+
+    @app.post("/api/report", dependencies=[Depends(require_token)])
+    async def api_report() -> PlainTextResponse:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="No scan result available to report.")
+        return PlainTextResponse(generate_markdown_report(state.latest_result), media_type="text/markdown")
+
+    @app.websocket("/ws")
+    async def ws_endpoint(websocket: WebSocket) -> None:
+        if not validate_websocket(websocket, token):
+            await websocket.close(code=4401)
+            return
+        await websocket.accept()
+        state.ws_clients.add(websocket)
+        await websocket.send_json({"event": "connected", "data": {"version": __version__}})
+        try:
+            while True:
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            state.ws_clients.discard(websocket)
+
+    if static_dir and static_dir.is_dir():
+        assets = static_dir / "assets"
+        if assets.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
+
+        @app.get("/")
+        async def serve_index() -> FileResponse:
+            return FileResponse(static_dir / "index.html")
+
+    return app
+
+
+def find_ephemeral_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def run_server(
+    *,
+    host: str = "127.0.0.1",
+    port: int = 0,
+    session_token: str | None = None,
+    initial_repo: str | None = None,
+    static_dir: Path | None = None,
+    print_ready: bool = True,
+) -> None:
+    """Start the local FastAPI server on 127.0.0.1 with an ephemeral or chosen port."""
+    actual_port = port if port > 0 else find_ephemeral_port()
+    token = session_token or generate_session_token()
+    app = create_app(session_token=token, initial_repo=initial_repo, static_dir=static_dir)
+    if print_ready:
+        print(f"NEUROVERSE_READY port={actual_port} token={token}", flush=True)
+    uvicorn.run(app, host=host, port=actual_port, log_level="warning")

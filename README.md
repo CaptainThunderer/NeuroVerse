@@ -1,0 +1,93 @@
+# NEUROVERSE
+
+> **Explore. Analyze. Diagnose. Evolve.** *(NEUROVERSE is a provisional name.)*
+
+NEUROVERSE is a lightweight **Python library for software repository structure analysis, code relationship discovery, and interactive 3D architecture visualization**.
+
+It scans software repositories **read-only**, discovers languages, frameworks, Python classes/functions, internal & external dependencies, circular imports, backend routes (Flask, FastAPI, Django), frontend API calls (JS/TS `fetch`/`axios`), feature clusters, and change-impact relationships, and renders the resulting evidence-backed graph as an interactive **3D Software Universe**.
+
+## Architecture
+
+```
+Repository
+  → Scanner (safe traversal, .gitignore, hashing, language & framework detection)
+  → Language Parsers & Symbol Extraction (Python AST, Tree-sitter JS/TS)
+  → Import & Dependency Analysis (internal modules, declared vs installed, cycles)
+  → Route / API Analysis (Flask/FastAPI/Django + JS/TS matching)
+  → Relationship Engine & Graph Builder (evidence-backed nodes & edges)
+  → 3D Visualization (React + TypeScript + Three.js / React Three Fiber)
+```
+
+- **Core Python Library** (`src/neuroverse/`): Zero AI dependencies, zero network requirements, works standalone.
+- **3D Visualization** (`frontend/`): Dark holographic Three.js Universe with **Universe**, **Explorer**, **Diagnostic**, and **Timeline** modes and floating contextual panels.
+- **Optional Server & Desktop Companion** (`neuroverse[server]`, `desktop/`): Local `127.0.0.1` FastAPI/WebSocket service, Watchdog file monitor, and Tauri v2 desktop shell.
+
+## Windows Installation (PowerShell)
+
+### Core Python Library & CLI
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e .
+```
+
+### With Optional Server, 3D Web UI & Dev Tools
+
+```powershell
+pip install -e ".[server,dev]"
+
+cd frontend
+npm install
+npm run build
+cd ..
+
+neuroverse launch .
+```
+
+### Optional Tauri Desktop App (Windows)
+
+Requires the Rust toolchain (`winget install Rustlang.Rustup`) and Microsoft Edge WebView2:
+
+```powershell
+cd desktop
+npm install
+npx tauri build
+```
+
+## CLI Usage
+
+```powershell
+neuroverse scan .                       # summary tables
+neuroverse scan . -o scan.json          # full versioned JSON
+neuroverse routes examples/api_fullstack
+neuroverse graph . -o graph.json
+neuroverse health .
+neuroverse diagnose .                   # static architecture & API diagnostics
+neuroverse test . --yes --baseline      # explicitly authorized test run
+neuroverse report . -o report.md        # Markdown diagnostic report
+neuroverse watch .                      # live Watchdog file monitor (requires [server])
+neuroverse launch .                     # local FastAPI/WS + 3D Universe UI (requires [server])
+neuroverse version
+neuroverse schema scan-result
+```
+
+## Public Python API
+
+```python
+from neuroverse import Neuroverse
+
+project = Neuroverse(".")
+scan = project.scan()
+diagnostics = project.diagnose()
+impact = project.impact("src/neuroverse/project.py")
+print(scan.health.status, len(diagnostics), impact.summary)
+```
+
+## Safety Guarantees
+
+- Read-only static scanning by default; repository code is never imported or executed during scans.
+- Explicit user authorization required before executing any test suite (`--yes` / `authorized=True`).
+- Symlinks outside the repository root are never followed.
+- Credential-like files (`.env`, `*.pem`, `*.key`) are never opened; secrets are redacted from manifest values and error messages.
+- Local API binds to `127.0.0.1` with ephemeral ports, per-session random tokens, and WebSocket Origin validation.

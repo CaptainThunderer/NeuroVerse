@@ -1,0 +1,263 @@
+"""The scan pipeline: walk -> classify/hash -> analyze -> detect -> graph -> result."""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from neuroverse._version import SCHEMA_VERSION
+from neuroverse.analyzers.base import AnalyzerContext, AnalyzerResult
+from neuroverse.analyzers.registry import AnalyzerRegistry, default_registry
+from neuroverse.analyzers.api_matching import match_api
+from neuroverse.config import ScanConfig
+from neuroverse.diagnostics.api_findings import build_api_findings
+from neuroverse.graph.builder import build_graph
+from neuroverse.graph.serialization import generator_info
+from neuroverse.health.summary import compute_health
+from neuroverse.intelligence.dependencies import analyze_dependencies
+from neuroverse.intelligence.features import discover_features
+from neuroverse.models.code import ParseStatus
+from neuroverse.models.files import FileInfo, LanguageStat, ScanWarning
+from neuroverse.models.intelligence import ArchitectureIntelligence
+from neuroverse.models.result import RepositoryInfo, ScanResult, ScanStats
+from neuroverse.models.routes import ApiIntelligence
+from neuroverse.models.testing import TestIntelligence
+from neuroverse.testing.discovery import discover_tests
+from neuroverse.scanner.classify import (
+    LANGUAGE_CATEGORIES,
+    classify_role,
+    detect_language,
+    is_sensitive,
+    needs_head,
+)
+from neuroverse.scanner.frameworks import detect_frameworks
+from neuroverse.scanner.gitinfo import read_git_info
+from neuroverse.scanner.ignore import IgnoreRules
+from neuroverse.scanner.paths import read_head, resolve_root, sha256_file
+from neuroverse.scanner.walker import DiscoveredFile, walk_repository
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ScanProgress:
+    """Progress notification passed to the optional callback."""
+
+    stage: str
+    completed: int = 0
+    total: int | None = None
+
+
+ProgressCallback = Callable[[ScanProgress], None]
+
+
+def _describe_file(
+    found: DiscoveredFile, config: ScanConfig, warnings: list[ScanWarning]
+) -> FileInfo:
+    sensitive = is_sensitive(found.rel_path)
+    head: bytes | None = None
+    if not sensitive and needs_head(found.rel_path) and found.size_bytes > 0:
+        try:
+            head = read_head(found.abs_path)
+        except OSError:
+            head = None
+    language, basis = detect_language(found.rel_path, head)
+    role = classify_role(found.rel_path, language)
+
+    sha: str | None = None
+    skipped: str | None = None
+    if sensitive:
+        skipped = "sensitive-file"
+    elif found.size_bytes > config.max_file_size_bytes:
+        skipped = "file-too-large"
+        warnings.append(
+            ScanWarning(
+                code="file-too-large",
+                message=f"{found.size_bytes} bytes exceeds limit of "
+                f"{config.max_file_size_bytes}; listed but not hashed or parsed.",
+                path=found.rel_path,
+            )
+        )
+    else:
+        try:
+            sha = sha256_file(found.abs_path)
+        except OSError as exc:
+            skipped = "unreadable"
+            warnings.append(
+                ScanWarning(
+                    code="unreadable-file",
+                    message=f"Cannot read file: {exc.strerror or exc}",
+                    path=found.rel_path,
+                )
+            )
+    return FileInfo(
+        path=found.rel_path,
+        language=language,
+        language_basis=basis,
+        role=role,
+        size_bytes=found.size_bytes,
+        sha256=sha,
+        sensitive=sensitive,
+        skipped_reason=skipped,
+    )
+
+
+def _language_stats(files: list[FileInfo]) -> list[LanguageStat]:
+    counts: Counter[str] = Counter()
+    sizes: Counter[str] = Counter()
+    for file in files:
+        if file.language:
+            counts[file.language] += 1
+            sizes[file.language] += file.size_bytes
+    stats = [
+        LanguageStat(
+            language=lang,
+            category=LANGUAGE_CATEGORIES[lang],
+            file_count=counts[lang],
+            size_bytes=sizes[lang],
+        )
+        for lang in counts
+    ]
+    stats.sort(key=lambda s: (-s.file_count, s.language))
+    return stats
+
+
+def scan_repository(
+    root: str | os.PathLike[str],
+    config: ScanConfig | None = None,
+    *,
+    registry: AnalyzerRegistry | None = None,
+    progress: ProgressCallback | None = None,
+) -> ScanResult:
+    """Scan ``root`` and return a :class:`ScanResult`.
+
+    Read-only: never modifies, imports or executes anything in the repository.
+    Raises :class:`~neuroverse.errors.InvalidRepositoryPathError` for unsafe/invalid roots
+    and :class:`~neuroverse.errors.ConfigurationError` for invalid configuration. Problems
+    with individual files are recorded as warnings, never raised.
+    """
+    started = time.perf_counter()
+    config = config or ScanConfig()
+    registry = registry or default_registry()
+    analyzers = registry.enabled(config.disabled_analyzers)  # validates names early
+    repo_root = resolve_root(root, allow_broad_root=config.allow_broad_root)
+
+    def notify(stage: str, completed: int = 0, total: int | None = None) -> None:
+        if progress is not None:
+            progress(ScanProgress(stage, completed, total))
+
+    notify("walk")
+    rules = IgnoreRules(config.extra_excludes, respect_gitignore=config.respect_gitignore)
+    walked = walk_repository(repo_root, config, rules)
+    warnings: list[ScanWarning] = list(walked.warnings)
+
+    files: list[FileInfo] = []
+    total = len(walked.files)
+    for index, found in enumerate(walked.files, start=1):
+        files.append(_describe_file(found, config, warnings))
+        if index % 200 == 0:
+            notify("hash", index, total)
+    notify("hash", total, total)
+
+    merged = AnalyzerResult()
+    for analyzer in analyzers:
+        notify(f"analyze:{analyzer.name}")
+        context = AnalyzerContext(
+            root=repo_root, files=tuple(files), config=config, prior=merged
+        )
+        try:
+            merged.extend(analyzer.analyze(context))
+        except Exception as exc:  # one failing analyzer must not abort the whole scan
+            logger.exception("Analyzer %s failed", analyzer.name)
+            warnings.append(
+                ScanWarning(
+                    code="analyzer-failed",
+                    message=f"Analyzer '{analyzer.name}' failed: {type(exc).__name__}",
+                )
+            )
+    warnings.extend(merged.warnings)
+
+    frameworks = detect_frameworks(merged.dependencies, merged.modules)
+    api = ApiIntelligence(
+        routes=sorted(merged.routes, key=lambda r: r.id),
+        calls=sorted(merged.api_calls, key=lambda c: c.id),
+        matches=match_api(merged.routes, merged.api_calls),
+        base_urls=merged.api_bases,
+    )
+    notify("intelligence")
+    cycles, undeclared_imports, unresolved_imports, dep_findings = analyze_dependencies(
+        merged.modules, merged.dependencies
+    )
+    findings = build_api_findings(api) + dep_findings
+    test_suites = discover_tests(files, merged.modules, merged.dependencies)
+    features = discover_features(files, merged.modules, api, findings, test_suites)
+    architecture = ArchitectureIntelligence(
+        circular_dependencies=cycles,
+        undeclared_imports=undeclared_imports,
+        unresolved_imports=unresolved_imports,
+        features=features,
+    )
+    tests_info = TestIntelligence(discovered_suites=test_suites)
+    notify("graph")
+    graph = build_graph(
+        repo_root.name,
+        files,
+        merged.modules,
+        merged.dependencies,
+        frameworks,
+        api=api,
+        findings=findings,
+    )
+
+    warnings.sort(key=lambda w: (w.path or "", w.code, w.message))
+    stats = ScanStats(
+        files_total=len(files),
+        files_hashed=sum(1 for f in files if f.sha256 is not None),
+        files_by_role=dict(sorted(Counter(f.role.value for f in files).items())),
+        python_modules=len(merged.modules),
+        python_parse_failures=sum(
+            1 for m in merged.modules if m.parse_status is ParseStatus.FAILED
+        ),
+        imports_total=sum(len(m.imports) for m in merged.modules),
+        routes=len(api.routes),
+        api_calls=len(api.calls),
+        api_matches=len(api.matches),
+        findings=len(findings),
+        dependencies_total=len(merged.dependencies),
+        ignored_entries=walked.ignored_entries,
+        truncated=walked.truncated,
+        graph_nodes=len(graph.nodes),
+        graph_edges=len(graph.edges),
+        duration_seconds=round(time.perf_counter() - started, 4),
+    )
+    return ScanResult(
+        schema_version=SCHEMA_VERSION,
+        generator=generator_info(),
+        scanned_at=datetime.now(UTC),
+        repository=RepositoryInfo(
+            name=repo_root.name, root_path=str(repo_root), git=read_git_info(repo_root)
+        ),
+        config=config,
+        files=files,
+        languages=_language_stats(files),
+        frameworks=frameworks,
+        modules=merged.modules,
+        dependencies=merged.dependencies,
+        api=api,
+        architecture=architecture,
+        tests=tests_info,
+        findings=findings,
+        graph=graph,
+        health=compute_health(
+            findings,
+            api_analyzed=bool(api.routes or api.calls),
+            dependency_analyzed=bool(merged.modules),
+        ),
+        warnings=warnings,
+        stats=stats,
+    )

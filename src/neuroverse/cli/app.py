@@ -1,0 +1,481 @@
+"""Typer command-line interface.
+
+Implemented: ``scan``, ``graph``, ``routes``, ``health``, ``validate``, ``schema``, ``version``.
+Commands for later milestones (``launch``, ``diagnose``, ``report``, ``test``) are
+intentionally not registered yet.
+"""
+
+import json
+import logging
+import sys
+from pathlib import Path
+from typing import Annotated, Optional
+
+import typer
+from rich.console import Console
+from rich.markup import escape
+
+from neuroverse._version import SCHEMA_VERSION, __version__
+from neuroverse.cli.render import render_api, render_health, render_summary
+from neuroverse.config import ScanConfig
+from neuroverse.errors import NeuroverseError
+from neuroverse.graph.builder import validate_graph
+from neuroverse.graph.serialization import (
+    build_graph_document,
+    dump_graph_document,
+    dump_scan_result,
+    load_document,
+    write_text_atomic,
+)
+from neuroverse.models.graph import GraphDocument
+from neuroverse.models.result import ScanResult
+from neuroverse.scanner.pipeline import ScanProgress, scan_repository
+
+app = typer.Typer(
+    name="neuroverse",
+    help="NEUROVERSE: read-only repository intelligence (M1: structure and dependency mapping).",
+    no_args_is_help=True,
+    add_completion=False,
+)
+
+err = Console(stderr=True)
+out = Console()
+
+PathArg = Annotated[
+    Path, typer.Argument(help="Repository directory to scan.", show_default="current directory")
+]
+ExcludeOpt = Annotated[
+    Optional[list[str]],
+    typer.Option("--exclude", "-x", help="Extra gitignore-style pattern to exclude (repeatable)."),
+]
+GitignoreOpt = Annotated[
+    bool, typer.Option("--gitignore/--no-gitignore", help="Honour .gitignore files.")
+]
+MaxSizeOpt = Annotated[
+    int,
+    typer.Option("--max-file-size", min=1, help="Skip files above this many bytes."),
+]
+DisableOpt = Annotated[
+    Optional[list[str]],
+    typer.Option("--disable-analyzer", help="Disable an analyzer by name (repeatable)."),
+]
+BroadOpt = Annotated[
+    bool, typer.Option("--allow-broad-root", help="Allow scanning your home directory.")
+]
+JsonOpt = Annotated[bool, typer.Option("--json", help="Print JSON to stdout instead of tables.")]
+OutputOpt = Annotated[
+    Optional[Path],
+    typer.Option("--output", "-o", help="Write JSON to this file."),
+]
+
+
+def _fail(message: str) -> typer.Exit:
+    err.print(f"[red]error:[/] {escape(message)}")
+    return typer.Exit(code=1)
+
+
+def _config(
+    exclude: list[str] | None,
+    gitignore: bool,
+    max_file_size: int,
+    disable_analyzer: list[str] | None,
+    allow_broad_root: bool,
+) -> ScanConfig:
+    return ScanConfig(
+        extra_excludes=list(exclude or []),
+        respect_gitignore=gitignore,
+        max_file_size_bytes=max_file_size,
+        disabled_analyzers=list(disable_analyzer or []),
+        allow_broad_root=allow_broad_root,
+    )
+
+
+def _run_scan(path: Path, config: ScanConfig, *, quiet: bool) -> ScanResult:
+    try:
+        if quiet:
+            return scan_repository(path, config)
+        with err.status("Scanning...") as status:
+
+            def on_progress(update: ScanProgress) -> None:
+                status.update(f"Scanning... {update.stage}")
+
+            return scan_repository(path, config, progress=on_progress)
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+
+def _emit(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def _write(path: Path, text: str, root: str) -> None:
+    try:
+        write_text_atomic(path, text)
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+    try:
+        inside = path.resolve().is_relative_to(Path(root))
+    except OSError:
+        inside = False
+    if inside:
+        err.print(
+            "[yellow]note:[/] output was written inside the scanned repository; "
+            "add it to .gitignore or --exclude it on the next scan."
+        )
+    err.print(f"Wrote {escape(str(path))}")
+
+
+@app.callback()
+def _root(
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable debug logging.")] = False,
+) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+        stream=sys.stderr,
+    )
+
+
+@app.command()
+def scan(
+    path: PathArg = Path("."),
+    output: OutputOpt = None,
+    graph_output: Annotated[
+        Optional[Path],
+        typer.Option("--graph-output", help="Also write the standalone graph document."),
+    ] = None,
+    exclude: ExcludeOpt = None,
+    gitignore: GitignoreOpt = True,
+    max_file_size: MaxSizeOpt = 2 * 1024 * 1024,
+    disable_analyzer: DisableOpt = None,
+    allow_broad_root: BroadOpt = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Print the scan JSON to stdout.")
+    ] = False,
+) -> None:
+    """Scan a repository (read-only) and summarize its structure."""
+    config = _config(exclude, gitignore, max_file_size, disable_analyzer, allow_broad_root)
+    result = _run_scan(path, config, quiet=json_output)
+    if output is not None:
+        _write(output, dump_scan_result(result), result.repository.root_path)
+    if graph_output is not None:
+        _write(
+            graph_output,
+            dump_graph_document(build_graph_document(result)),
+            result.repository.root_path,
+        )
+    if json_output:
+        _emit(dump_scan_result(result))
+    else:
+        out.print(render_summary(result))
+
+
+@app.command()
+def graph(
+    path: PathArg = Path("."),
+    output: OutputOpt = None,
+    exclude: ExcludeOpt = None,
+    gitignore: GitignoreOpt = True,
+    max_file_size: MaxSizeOpt = 2 * 1024 * 1024,
+    disable_analyzer: DisableOpt = None,
+    allow_broad_root: BroadOpt = False,
+) -> None:
+    """Export the architecture graph as JSON (stdout, or a file with -o)."""
+    config = _config(exclude, gitignore, max_file_size, disable_analyzer, allow_broad_root)
+    result = _run_scan(path, config, quiet=output is None)
+    text = dump_graph_document(build_graph_document(result))
+    if output is None:
+        _emit(text)
+    else:
+        _write(output, text, result.repository.root_path)
+
+
+@app.command()
+def health(
+    path: PathArg = Path("."),
+    exclude: ExcludeOpt = None,
+    gitignore: GitignoreOpt = True,
+    allow_broad_root: BroadOpt = False,
+    json_output: JsonOpt = False,
+) -> None:
+    """Show project health. In M1 this is honestly 'unknown': nothing is tested yet."""
+    config = _config(exclude, gitignore, 2 * 1024 * 1024, None, allow_broad_root)
+    result = _run_scan(path, config, quiet=json_output)
+    if json_output:
+        _emit(result.health.model_dump_json(indent=2) + "\n")
+    else:
+        out.print(render_health(result))
+
+
+@app.command()
+def routes(
+    path: PathArg = Path("."),
+    exclude: ExcludeOpt = None,
+    gitignore: GitignoreOpt = True,
+    allow_broad_root: BroadOpt = False,
+    json_output: JsonOpt = False,
+) -> None:
+    """Show backend routes, frontend API calls, how they match, and API findings."""
+    config = _config(exclude, gitignore, 2 * 1024 * 1024, None, allow_broad_root)
+    result = _run_scan(path, config, quiet=json_output)
+    if json_output:
+        payload = {
+            "api": result.api.model_dump(mode="json"),
+            "findings": [f.model_dump(mode="json") for f in result.findings],
+        }
+        _emit(json.dumps(payload, indent=2) + "\n")
+    else:
+        out.print(render_api(result))
+
+
+@app.command()
+def validate(
+    file: Annotated[Path, typer.Argument(help="Scan result or graph JSON file.")],
+) -> None:
+    """Validate a NEUROVERSE JSON file (schema version, structure, graph integrity)."""
+    try:
+        document = load_document(file)
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+    graph_part = document.graph
+    problems = validate_graph(graph_part)
+    kind = "scan result" if isinstance(document, ScanResult) else "graph document"
+    if problems:
+        for problem in problems:
+            err.print(f"[red]invalid:[/] {escape(problem)}")
+        raise typer.Exit(code=1)
+    out.print(
+        f"OK: {kind}, schema {document.schema_version}, "
+        f"{len(graph_part.nodes)} nodes, {len(graph_part.edges)} edges."
+    )
+
+
+_SCHEMAS = {"scan-result": ScanResult, "graph-document": GraphDocument}
+
+
+@app.command()
+def schema(
+    name: Annotated[str, typer.Argument(help="scan-result or graph-document")],
+) -> None:
+    """Print the JSON Schema of an output format to stdout."""
+    model = _SCHEMAS.get(name)
+    if model is None:
+        raise _fail(f"Unknown schema '{name}'. Choose: {', '.join(_SCHEMAS)}")
+    _emit(json.dumps(model.model_json_schema(), indent=2) + "\n")
+
+
+@app.command()
+def version() -> None:
+    """Print the package and JSON schema versions."""
+    out.print(f"neuroverse {__version__} (schema {SCHEMA_VERSION})")
+
+
+@app.command()
+def diagnose(
+    path: PathArg = Path("."),
+    json_output: JsonOpt = False,
+    exclude: ExcludeOpt = None,
+    gitignore: GitignoreOpt = True,
+    allow_broad_root: BroadOpt = False,
+) -> None:
+    """Run full static diagnostics (API, dependencies, cycles, features)."""
+    config = _config(exclude, gitignore, 2 * 1024 * 1024, None, allow_broad_root)
+    result = _run_scan(path, config, quiet=json_output)
+    if json_output:
+        payload = {
+            "health": result.health.model_dump(mode="json"),
+            "findings": [f.model_dump(mode="json") for f in result.findings],
+            "circular_dependencies": [
+                c.model_dump(mode="json") for c in result.architecture.circular_dependencies
+            ],
+            "features": [ft.model_dump(mode="json") for ft in result.architecture.features],
+        }
+        _emit(json.dumps(payload, indent=2) + "\n")
+        return
+
+    out.print(render_summary(result))
+    if result.findings:
+        out.print(f"\n[bold]Findings ({len(result.findings)}):[/]")
+        for f in result.findings:
+            out.print(f"  • [{f.severity.value}] {escape(f.title)} — {escape(f.message)}")
+
+
+@app.command()
+def test(
+    path: PathArg = Path("."),
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Explicitly authorize executing repository tests.")
+    ] = False,
+    framework: Annotated[
+        str, typer.Option("--framework", "-f", help="Test runner: pytest or playwright.")
+    ] = "pytest",
+    baseline: Annotated[
+        bool, typer.Option("--baseline", help="Save this test run as the regression baseline.")
+    ] = False,
+    json_output: JsonOpt = False,
+) -> None:
+    """Discover and (with explicit authorization) execute repository tests."""
+    from neuroverse.models.testing import TestFramework
+    from neuroverse.scanner.paths import resolve_root
+    from neuroverse.storage.db import HistoryStore, default_db_path
+    from neuroverse.testing.regression import compare_test_runs
+    from neuroverse.testing.runner import run_tests as exec_tests
+
+    try:
+        root = resolve_root(path)
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    if not yes:
+        if not typer.confirm(f"Authorize executing {framework} tests in '{root}'?"):
+            raise _fail("Test execution cancelled (explicit authorization required).")
+
+    try:
+        fw = TestFramework(framework.lower())
+    except ValueError as exc:
+        raise _fail(f"Unsupported test framework '{framework}'. Use pytest or playwright.") from exc
+
+    try:
+        run = exec_tests(root, authorized=True, framework=fw)
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    store = HistoryStore(default_db_path(root))
+    prev_baseline = store.get_baseline_test_run(str(root))
+    regressions = compare_test_runs(run, prev_baseline)
+    store.save_test_run(str(root), run, as_baseline=baseline)
+
+    if json_output:
+        _emit(
+            json.dumps(
+                {
+                    "run": run.model_dump(mode="json"),
+                    "regressions": [r.model_dump(mode="json") for r in regressions],
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+    else:
+        out.print(
+            f"Tests ({fw.value}): {run.passed} passed, {run.failed} failed, "
+            f"{run.skipped} skipped, {run.errors} errors ({run.duration_seconds}s)"
+        )
+        if regressions:
+            out.print(f"[yellow]Regressions/changes vs baseline: {len(regressions)}[/]")
+    if run.failed > 0 or run.errors > 0:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def report(
+    path: PathArg = Path("."),
+    output: OutputOpt = None,
+    exclude: ExcludeOpt = None,
+    gitignore: GitignoreOpt = True,
+    allow_broad_root: BroadOpt = False,
+) -> None:
+    """Generate a Markdown diagnostic report for the repository."""
+    from neuroverse.reports import generate_markdown_report
+
+    config = _config(exclude, gitignore, 2 * 1024 * 1024, None, allow_broad_root)
+    result = _run_scan(path, config, quiet=output is None)
+    md = generate_markdown_report(result)
+    if output is not None:
+        _write(output, md, result.repository.root_path)
+    else:
+        _emit(md + "\n")
+
+
+@app.command()
+def watch(
+    path: PathArg = Path("."),
+) -> None:
+    """Monitor a repository for file changes and report deltas live."""
+    import time
+
+    from neuroverse.scanner.paths import resolve_root
+    from neuroverse.watcher import RepositoryWatcher
+
+    try:
+        root = resolve_root(path)
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    out.print(f"Watching [cyan]{escape(str(root))}[/] for changes (Ctrl+C to stop)...")
+
+    def on_change(paths: list[str]) -> None:
+        out.print(f"[yellow]change detected[/]: {', '.join(paths[:8])}")
+        res = scan_repository(root)
+        out.print(
+            f"  re-scanned: {res.stats.files_total} files, {len(res.findings)} finding(s), "
+            f"health={res.health.status.value}"
+        )
+
+    watcher = RepositoryWatcher(root, on_change)
+    watcher.start()
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        watcher.stop()
+        out.print("Stopped watching.")
+
+
+@app.command()
+def launch(
+    path: PathArg = Path("."),
+    port: Annotated[int, typer.Option("--port", help="Port to bind (0 for ephemeral).")] = 0,
+    no_browser: Annotated[bool, typer.Option("--no-browser", help="Do not open a browser tab.")] = False,
+) -> None:
+    """Launch the NEUROVERSE local engine and 3D Universe web interface."""
+    import threading
+    import webbrowser
+
+    from neuroverse.scanner.paths import resolve_root
+    from neuroverse.server.app import find_ephemeral_port, run_server
+    from neuroverse.server.auth import generate_session_token
+
+    try:
+        root = resolve_root(path)
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    actual_port = port if port > 0 else find_ephemeral_port()
+    token = generate_session_token()
+    pkg_dir = Path(__file__).resolve().parents[3]
+    static_dir = pkg_dir / "frontend" / "dist"
+    url = f"http://127.0.0.1:{actual_port}/?token={token}"
+
+    out.print(f"Starting NEUROVERSE for [cyan]{escape(str(root))}[/] at [link={url}]{url}[/link]")
+    if not no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+
+    run_server(
+        host="127.0.0.1",
+        port=actual_port,
+        session_token=token,
+        initial_repo=str(root),
+        static_dir=static_dir if static_dir.is_dir() else None,
+        print_ready=False,
+    )
+
+
+@app.command(hidden=True)
+def serve(
+    ephemeral: Annotated[bool, typer.Option("--ephemeral", help="Bind to an ephemeral port.")] = True,
+    port: Annotated[int, typer.Option("--port")] = 0,
+) -> None:
+    """Internal sidecar entrypoint used by the Tauri desktop shell."""
+    from neuroverse.server.app import run_server
+
+    run_server(host="127.0.0.1", port=0 if ephemeral else port, print_ready=True)
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":
+    main()
