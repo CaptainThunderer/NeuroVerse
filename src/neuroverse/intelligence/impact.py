@@ -3,35 +3,14 @@
 from __future__ import annotations
 
 from collections import deque
+from dataclasses import dataclass
 
-from neuroverse.models.graph import EdgeKind, ResolutionStatus
+from neuroverse.models.graph import EdgeKind, GraphEdge, GraphNode, ResolutionStatus
 from neuroverse.models.intelligence import ComplexityMetric, HotspotEntry, ImpactReport
 from neuroverse.models.result import ScanResult
 
-
-def _resolve_target_node(result: ScanResult, target: str) -> tuple[str, str]:
-    node_map = {n.id: n for n in result.graph.nodes}
-    if target in node_map:
-        return target, node_map[target].kind.value
-    for prefix in ("module:", "file:", "dir:", "route:"):
-        cand = f"{prefix}{target}"
-        if cand in node_map:
-            return cand, node_map[cand].kind.value
-    for n in result.graph.nodes:
-        if n.path == target or n.label == target:
-            return n.id, n.kind.value
-    return target, "unknown"
-
-
-def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
-    """Compute direct, dependency, caller/callee, inheritance, and transitive impact."""
-    start_id, target_kind = _resolve_target_node(result, target)
-    node_map = {n.id: n for n in result.graph.nodes}
-
-    reverse_adj: dict[str, set[str]] = {}
-    forward_adj: dict[str, set[str]] = {}
-    forward_routes: dict[str, set[str]] = {}
-    relevant_edges = {
+_RELEVANT_EDGES = frozenset(
+    {
         EdgeKind.IMPORTS,
         EdgeKind.IMPORTS_PACKAGE,
         EdgeKind.DECLARES,
@@ -42,13 +21,117 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         EdgeKind.REFERENCES,
         EdgeKind.DEPENDS_ON,
     }
+)
+
+
+@dataclass(slots=True)
+class _ImpactGraphIndex:
+    node_map: dict[str, GraphNode]
+    path_lookup: dict[str, GraphNode]
+    label_lookup: dict[str, GraphNode]
+    reverse_adj: dict[str, list[str]]
+    forward_adj: dict[str, list[str]]
+    forward_routes: dict[str, list[str]]
+    incident_edges: dict[str, list[GraphEdge]]
+    complexity_by_target: dict[str, list[ComplexityMetric]]
+    complexity_by_path: dict[str, list[ComplexityMetric]]
+    hotspot_by_path: dict[str, HotspotEntry]
+
+
+# Bounded per-process index cache keyed by ScanResult graph identity & structural size.
+_INDEX_CACHE: dict[tuple[int, int, int, int], _ImpactGraphIndex] = {}
+
+
+def _get_index(result: ScanResult) -> _ImpactGraphIndex:
+    sa = result.static_analysis
+    key = (
+        id(result.graph),
+        len(result.graph.nodes),
+        len(result.graph.edges),
+        len(sa.complexity_metrics),
+    )
+    cached = _INDEX_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    node_map: dict[str, GraphNode] = {}
+    path_lookup: dict[str, GraphNode] = {}
+    label_lookup: dict[str, GraphNode] = {}
+    for n in result.graph.nodes:
+        node_map[n.id] = n
+        if n.path and n.path not in path_lookup:
+            path_lookup[n.path] = n
+        if n.label and n.label not in label_lookup:
+            label_lookup[n.label] = n
+
+    reverse_adj_set: dict[str, set[str]] = {}
+    forward_adj_set: dict[str, set[str]] = {}
+    forward_routes_set: dict[str, set[str]] = {}
+    incident_edges: dict[str, list[GraphEdge]] = {}
+
     for edge in result.graph.edges:
-        if edge.kind not in relevant_edges:
+        if edge.kind not in _RELEVANT_EDGES:
             continue
-        reverse_adj.setdefault(edge.target, set()).add(edge.source)
-        forward_adj.setdefault(edge.source, set()).add(edge.target)
+        reverse_adj_set.setdefault(edge.target, set()).add(edge.source)
+        forward_adj_set.setdefault(edge.source, set()).add(edge.target)
+        incident_edges.setdefault(edge.source, []).append(edge)
+        if edge.target != edge.source:
+            incident_edges.setdefault(edge.target, []).append(edge)
         if edge.kind is EdgeKind.DEFINES_ROUTE:
-            forward_routes.setdefault(edge.source, set()).add(edge.target)
+            forward_routes_set.setdefault(edge.source, set()).add(edge.target)
+
+    complexity_by_target: dict[str, list[ComplexityMetric]] = {}
+    complexity_by_path: dict[str, list[ComplexityMetric]] = {}
+    for cm in sa.complexity_metrics:
+        complexity_by_target.setdefault(cm.target_id, []).append(cm)
+        complexity_by_path.setdefault(cm.path, []).append(cm)
+
+    hotspot_by_path: dict[str, HotspotEntry] = {}
+    for h in sa.hotspots:
+        if h.path not in hotspot_by_path:
+            hotspot_by_path[h.path] = h
+
+    idx = _ImpactGraphIndex(
+        node_map=node_map,
+        path_lookup=path_lookup,
+        label_lookup=label_lookup,
+        reverse_adj={k: sorted(v) for k, v in reverse_adj_set.items()},
+        forward_adj={k: sorted(v) for k, v in forward_adj_set.items()},
+        forward_routes={k: sorted(v) for k, v in forward_routes_set.items()},
+        incident_edges=incident_edges,
+        complexity_by_target=complexity_by_target,
+        complexity_by_path=complexity_by_path,
+        hotspot_by_path=hotspot_by_path,
+    )
+    if len(_INDEX_CACHE) >= 32:
+        _INDEX_CACHE.clear()
+    _INDEX_CACHE[key] = idx
+    return idx
+
+
+def _resolve_target_node(idx: _ImpactGraphIndex, target: str) -> tuple[str, str]:
+    node_map = idx.node_map
+    if target in node_map:
+        return target, node_map[target].kind.value
+    for prefix in ("module:", "file:", "dir:", "route:"):
+        cand = f"{prefix}{target}"
+        if cand in node_map:
+            return cand, node_map[cand].kind.value
+    by_path = idx.path_lookup.get(target)
+    if by_path is not None:
+        return by_path.id, by_path.kind.value
+    by_label = idx.label_lookup.get(target)
+    if by_label is not None:
+        return by_label.id, by_label.kind.value
+    return target, "unknown"
+
+
+def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> ImpactReport:
+    """Compute bounded direct, dependency, caller/callee, inheritance, and transitive impact."""
+    depth_limit = max(1, min(20, int(max_depth)))
+    idx = _get_index(result)
+    node_map = idx.node_map
+    start_id, target_kind = _resolve_target_node(idx, target)
 
     # Bridge file:<p> <-> module:<p> so selecting either captures both.
     seed_ids = [start_id]
@@ -68,7 +151,9 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
 
     while queue:
         curr, depth = queue.popleft()
-        for caller in reverse_adj.get(curr, ()):
+        if depth >= depth_limit:
+            continue
+        for caller in idx.reverse_adj.get(curr, ()):
             if depth == 0 and caller not in seed_set:
                 direct.add(caller)
             if caller not in visited:
@@ -77,28 +162,32 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
 
     direct_dependencies: set[str] = set()
     for s in seed_ids:
-        for dep in forward_adj.get(s, ()):
+        for dep in idx.forward_adj.get(s, ()):
             if dep not in seed_set:
                 direct_dependencies.add(dep)
 
     callers: set[str] = set()
     callees: set[str] = set()
     inheritance: set[str] = set()
+
+    for s in seed_ids:
+        for edge in idx.incident_edges.get(s, ()):
+            if edge.target in seed_set and edge.kind in (EdgeKind.CALLS, EdgeKind.CALLS_API):
+                callers.add(edge.source)
+            if edge.source in seed_set and edge.kind in (EdgeKind.CALLS, EdgeKind.CALLS_API):
+                callees.add(edge.target)
+            if edge.kind is EdgeKind.INHERITS:
+                other = edge.target if edge.source in seed_set else edge.source
+                inheritance.add(other)
+
+    seen_edges: set[str] = set()
     confirmed_count = 0
     heuristic_count = 0
-
-    for edge in result.graph.edges:
-        if edge.kind not in relevant_edges:
-            continue
-        touches_seed = edge.source in seed_set or edge.target in seed_set
-        if edge.target in seed_set and edge.kind in (EdgeKind.CALLS, EdgeKind.CALLS_API):
-            callers.add(edge.source)
-        if edge.source in seed_set and edge.kind in (EdgeKind.CALLS, EdgeKind.CALLS_API):
-            callees.add(edge.target)
-        if touches_seed and edge.kind is EdgeKind.INHERITS:
-            other = edge.target if edge.source in seed_set else edge.source
-            inheritance.add(other)
-        if edge.source in visited or edge.target in visited:
+    for nid in visited:
+        for edge in idx.incident_edges.get(nid, ()):
+            if edge.id in seen_edges:
+                continue
+            seen_edges.add(edge.id)
             if edge.resolution_status is ResolutionStatus.CONFIRMED:
                 confirmed_count += 1
             else:
@@ -111,7 +200,7 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
     for nid in visited:
         if nid.startswith("route:"):
             affected_routes.add(nid)
-        affected_routes.update(forward_routes.get(nid, ()))
+        affected_routes.update(idx.forward_routes.get(nid, ()))
 
     affected_paths = {
         node_map[nid].path for nid in visited if nid in node_map and node_map[nid].path
@@ -128,37 +217,34 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         or any(r in affected_routes for r in feat.route_ids)
     )
 
-    summary = (
-        f"Changing '{target}' directly affects {len(direct)} component(s) and "
-        f"{len(transitive)} transitive component(s), touching {len(affected_routes)} route(s), "
-        f"{len(affected_features)} feature(s), and {len(affected_tests)} test suite(s)."
-    )
-
     target_node = node_map.get(start_id)
     target_path = target_node.path if target_node else None
     all_paths_touched = set(affected_paths)
     if target_path:
         all_paths_touched.add(target_path)
 
-    circular_involvement: list[list[str]] = []
-    for cyc in result.architecture.circular_dependencies:
-        if any(p in all_paths_touched for p in cyc.cycle):
-            circular_involvement.append(cyc.cycle)
+    circular_involvement: list[list[str]] = [
+        cyc.cycle
+        for cyc in result.architecture.circular_dependencies
+        if any(p in all_paths_touched for p in cyc.cycle)
+    ]
 
     related_complexity: list[ComplexityMetric] = []
-    if result.static_analysis.complexity_metrics:
-        related_complexity = [
-            cm
-            for cm in result.static_analysis.complexity_metrics
-            if cm.target_id in seed_set or (target_path is not None and cm.path == target_path)
-        ][:10]
+    seen_cm: set[str] = set()
+    for s in seed_ids:
+        for cm in idx.complexity_by_target.get(s, ()):
+            if cm.id not in seen_cm:
+                seen_cm.add(cm.id)
+                related_complexity.append(cm)
+    if target_path:
+        for cm in idx.complexity_by_path.get(target_path, ()):
+            if len(related_complexity) >= 10:
+                break
+            if cm.id not in seen_cm:
+                seen_cm.add(cm.id)
+                related_complexity.append(cm)
 
-    target_hotspot: HotspotEntry | None = None
-    if target_path and result.static_analysis.hotspots:
-        target_hotspot = next(
-            (h for h in result.static_analysis.hotspots if h.path == target_path),
-            None,
-        )
+    target_hotspot = idx.hotspot_by_path.get(target_path) if target_path else None
 
     summary = (
         f"Static estimate (not a runtime guarantee): changing `{target}` may touch "
@@ -181,7 +267,7 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         affected_tests=affected_tests,
         affected_node_ids=sorted(affected_all | affected_routes),
         circular_dependencies=circular_involvement,
-        complexity_metrics=related_complexity,
+        complexity_metrics=related_complexity[:10],
         hotspot=target_hotspot,
         confirmed_count=confirmed_count,
         heuristic_count=heuristic_count,

@@ -12,13 +12,36 @@ export interface ConnectionInfo {
   token: string;
 }
 
+export interface RequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+function parseErrorDetail(rawText: string, status: number): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return `HTTP ${status}`;
+  try {
+    const parsed = JSON.parse(trimmed) as { detail?: unknown; message?: unknown };
+    if (typeof parsed.detail === "string" && parsed.detail) return parsed.detail;
+    if (typeof parsed.message === "string" && parsed.message) return parsed.message;
+  } catch {
+    // Plain text response
+  }
+  return trimmed;
+}
+
 export async function resolveConnection(): Promise<ConnectionInfo> {
-  // 1. Tauri sidecar connection via invoke
-  const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> } })
-    .__TAURI_INTERNALS__;
+  const tauri = (
+    window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> };
+    }
+  ).__TAURI_INTERNALS__;
   if (tauri?.invoke) {
     try {
-      const info = (await tauri.invoke("get_backend_connection")) as { port: number; token: string };
+      const info = (await tauri.invoke("get_backend_connection")) as {
+        port: number;
+        token: string;
+      };
       if (info?.port && info?.token) {
         return { baseUrl: `http://127.0.0.1:${info.port}`, token: info.token };
       }
@@ -27,7 +50,6 @@ export async function resolveConnection(): Promise<ConnectionInfo> {
     }
   }
 
-  // 2. Query params (?port=...&token=...) or same-origin when served by FastAPI (`neuroverse launch`)
   const params = new URLSearchParams(window.location.search);
   const port = params.get("port");
   const token = params.get("token") || "";
@@ -40,18 +62,66 @@ export async function resolveConnection(): Promise<ConnectionInfo> {
 export class NeuroverseClient {
   constructor(public readonly conn: ConnectionInfo) {}
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const res = await fetch(`${this.conn.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Neuroverse-Token": this.conn.token,
-        ...(init?.headers || {}),
-      },
-    });
+  private async request<T>(
+    path: string,
+    init?: RequestInit,
+    opts?: RequestOptions
+  ): Promise<T> {
+    const timeoutMs = opts?.timeoutMs ?? 20_000;
+    const controller = new AbortController();
+    let timedOut = false;
+
+    const onExternalAbort = () => controller.abort();
+    if (opts?.signal) {
+      if (opts.signal.aborted) {
+        throw new DOMException("Request cancelled", "AbortError");
+      }
+      opts.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+
+    const timer =
+      timeoutMs > 0
+        ? window.setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : undefined;
+
+    const headers: Record<string, string> = {
+      "X-Neuroverse-Token": this.conn.token,
+      ...((init?.headers as Record<string, string>) || {}),
+    };
+    if (init?.body !== undefined && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(`${this.conn.baseUrl}${path}`, {
+        ...init,
+        headers,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (timedOut) {
+        throw new Error(
+          `Request timed out after ${Math.round(timeoutMs / 1000)}s while calling ${path}.`
+        );
+      }
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
+      throw new Error(
+        `Cannot reach NEUROVERSE backend at ${this.conn.baseUrl}. Ensure the server is running and try again.`
+      );
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
+      opts?.signal?.removeEventListener("abort", onExternalAbort);
+    }
+
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(text || `HTTP ${res.status}`);
+      throw new Error(parseErrorDetail(text, res.status));
     }
     const ct = res.headers.get("content-type") || "";
     if (ct.includes("application/json")) {
@@ -60,88 +130,146 @@ export class NeuroverseClient {
     return (await res.text()) as unknown as T;
   }
 
-  health() {
-    return this.request<{ status: string; version: string; repo_path?: string; has_scan: boolean }>("/api/health");
+  health(opts?: RequestOptions) {
+    return this.request<{
+      status: string;
+      version: string;
+      repo_path?: string;
+      has_scan: boolean;
+    }>("/api/health", undefined, { timeoutMs: 8_000, ...opts });
   }
 
-  scan(path: string, respectGitignore = true) {
-    return this.request<{ snapshot_id: string | null; result: ScanResult }>("/api/scan", {
-      method: "POST",
-      body: JSON.stringify({ path, respect_gitignore: respectGitignore }),
-    });
+  scan(path: string, respectGitignore = true, opts?: RequestOptions) {
+    return this.request<{ snapshot_id: string | null; result: ScanResult }>(
+      "/api/scan",
+      {
+        method: "POST",
+        body: JSON.stringify({ path, respect_gitignore: respectGitignore }),
+      },
+      { timeoutMs: 180_000, ...opts }
+    );
   }
 
-  latestScan() {
-    return this.request<{ result: ScanResult }>("/api/scan/latest");
+  latestScan(opts?: RequestOptions) {
+    return this.request<{ result: ScanResult }>("/api/scan/latest", undefined, opts);
   }
 
-  source(path: string, maxBytes = 512 * 1024) {
+  source(path: string, maxBytes = 512 * 1024, opts?: RequestOptions) {
     const qs = new URLSearchParams({ path, max_bytes: String(maxBytes) });
-    return this.request<SourceFileResponse>(`/api/source?${qs.toString()}`);
+    return this.request<SourceFileResponse>(`/api/source?${qs.toString()}`, undefined, opts);
   }
 
-  impact(target: string) {
-    return this.request<ImpactReport>("/api/impact", {
-      method: "POST",
-      body: JSON.stringify({ target }),
-    });
+  impact(target: string, opts?: RequestOptions) {
+    return this.request<ImpactReport>(
+      "/api/impact",
+      {
+        method: "POST",
+        body: JSON.stringify({ target }),
+      },
+      { timeoutMs: 15_000, ...opts }
+    );
   }
 
   callChain(
     target: string,
     direction: "callers" | "callees" | "both" = "both",
     maxDepth = 5,
-    includeUnresolved = true
+    includeUnresolved = true,
+    opts?: RequestOptions
   ) {
-    return this.request<CallChainReport>("/api/intelligence/call-chain", {
-      method: "POST",
-      body: JSON.stringify({
-        target,
-        direction,
-        max_depth: maxDepth,
-        include_unresolved: includeUnresolved,
-      }),
-    });
-  }
-
-  staticAnalysis(limit = 500) {
-    return this.request<StaticAnalysisReport & { circular_dependencies: unknown[] }>(
-      `/api/intelligence/static-analysis?limit=${limit}`
+    return this.request<CallChainReport>(
+      "/api/intelligence/call-chain",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          target,
+          direction,
+          max_depth: maxDepth,
+          include_unresolved: includeUnresolved,
+        }),
+      },
+      { timeoutMs: 15_000, ...opts }
     );
   }
 
-  runTests(authorized: boolean, framework = "pytest", saveAsBaseline = false) {
-    return this.request<{ run: unknown; regressions: unknown[]; result: ScanResult | null }>("/api/tests/run", {
-      method: "POST",
-      body: JSON.stringify({ authorized, framework, save_as_baseline: saveAsBaseline }),
-    });
+  staticAnalysis(limit = 500, opts?: RequestOptions) {
+    return this.request<StaticAnalysisReport & { circular_dependencies: unknown[] }>(
+      `/api/intelligence/static-analysis?limit=${limit}`,
+      undefined,
+      opts
+    );
   }
 
-  history() {
-    return this.request<{ snapshots: SnapshotSummary[]; test_runs: unknown[] }>("/api/history");
+  runTests(
+    authorized: boolean,
+    framework = "pytest",
+    saveAsBaseline = false,
+    opts?: RequestOptions
+  ) {
+    return this.request<{ run: unknown; regressions: unknown[]; result: ScanResult | null }>(
+      "/api/tests/run",
+      {
+        method: "POST",
+        body: JSON.stringify({ authorized, framework, save_as_baseline: saveAsBaseline }),
+      },
+      { timeoutMs: 180_000, ...opts }
+    );
   }
 
-  snapshot(id: string) {
-    return this.request<{ result: ScanResult }>(`/api/history/${id}`);
+  history(opts?: RequestOptions) {
+    return this.request<{ snapshots: SnapshotSummary[]; test_runs: unknown[] }>(
+      "/api/history",
+      undefined,
+      opts
+    );
   }
 
-  startWatch(path?: string) {
-    return this.request<{ watching: boolean }>("/api/watch/start", {
-      method: "POST",
-      body: JSON.stringify({ path: path ?? null }),
-    });
+  snapshot(id: string, opts?: RequestOptions) {
+    return this.request<{ result: ScanResult }>(`/api/history/${id}`, undefined, opts);
   }
 
-  stopWatch() {
-    return this.request<{ watching: boolean }>("/api/watch/stop", { method: "POST" });
+  startWatch(path?: string, opts?: RequestOptions) {
+    return this.request<{ watching: boolean }>(
+      "/api/watch/start",
+      {
+        method: "POST",
+        body: JSON.stringify({ path: path ?? null }),
+      },
+      opts
+    );
   }
 
-  generateReport() {
-    return this.request<string>("/api/report", { method: "POST" });
+  stopWatch(opts?: RequestOptions) {
+    return this.request<{ watching: boolean }>("/api/watch/stop", { method: "POST" }, opts);
+  }
+
+  generateReport(
+    options?: {
+      snapshotId?: string | null;
+      repoPath?: string | null;
+      format?: "markdown" | "json";
+    },
+    opts?: RequestOptions
+  ) {
+    const fmt = options?.format ?? "markdown";
+    return this.request<string | Record<string, unknown>>(
+      "/api/report",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          snapshot_id: options?.snapshotId ?? null,
+          repo_path: options?.repoPath ?? null,
+          format: fmt,
+        }),
+      },
+      { timeoutMs: 25_000, ...opts }
+    );
   }
 
   connectWebSocket(onEvent: (event: string, data: Record<string, unknown>) => void): WebSocket {
-    const wsUrl = this.conn.baseUrl.replace(/^http/, "ws") + `/ws?token=${encodeURIComponent(this.conn.token)}`;
+    const wsUrl =
+      this.conn.baseUrl.replace(/^http/, "ws") +
+      `/ws?token=${encodeURIComponent(this.conn.token)}`;
     const ws = new WebSocket(wsUrl);
     ws.onmessage = (ev) => {
       try {

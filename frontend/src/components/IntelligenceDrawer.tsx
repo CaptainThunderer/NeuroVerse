@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Flame,
@@ -37,7 +37,10 @@ interface IntelligenceDrawerProps {
   onChangeTab: (tab: IntelligenceTab) => void;
   selectedNode: GraphNode | null;
   impact: ImpactReport | null;
+  impactLoading: boolean;
+  impactError: string | null;
   onAnalyzeImpact: (target: string) => void;
+  onCancelImpact: () => void;
   onSelectNodeById: (nodeId: string) => void;
   onOpenSource: (target: SourceTarget) => void;
   onHighlightNodes: (nodeIds: string[]) => void;
@@ -85,7 +88,7 @@ function CallChainGraphView({
         pos.set(node.id, { x: 16 + cIdx * colW, y: 18 + rIdx * rowH });
       });
     });
-    const width = Math.max(360, depths.length * colW + 24);
+    const width = Math.max(340, depths.length * colW + 24);
     const height = Math.max(110, maxRows * rowH + 24);
     return { pos, width, height };
   }, [report.nodes]);
@@ -93,13 +96,13 @@ function CallChainGraphView({
   if (report.nodes.length === 0) {
     return (
       <div className="text-[11px] text-slate-400 py-4 text-center">
-        No callers or callees resolved for this target.
+        No callers or callees resolved statically for this target.
       </div>
     );
   }
 
   return (
-    <div className="overflow-auto hud-scroll rounded-lg bg-slate-950/75 border border-slate-800 p-2 max-h-56">
+    <div className="overflow-auto hud-scroll rounded-lg bg-slate-950/75 border border-slate-800 p-2 max-h-52">
       <svg width={layout.width} height={layout.height} className="block select-none">
         {report.edges.slice(0, 80).map((e, i) => {
           const p1 = layout.pos.get(e.source_id);
@@ -194,7 +197,10 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
   onChangeTab,
   selectedNode,
   impact,
+  impactLoading,
+  impactError,
   onAnalyzeImpact,
+  onCancelImpact,
   onSelectNodeById,
   onOpenSource,
   onHighlightNodes,
@@ -202,27 +208,46 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
 }) => {
   const sa = scan.static_analysis;
 
-  // --- M14.1 Call Chain state ---
-  const callableNodes = useMemo(
-    () =>
-      scan.graph.nodes
-        .filter((n) => ["function", "method", "route"].includes(n.kind))
-        .slice(0, 200),
-    [scan.graph.nodes]
-  );
-  const defaultChainTarget = useMemo(() => {
-    if (selectedNode && ["function", "method", "route", "file", "module"].includes(selectedNode.kind)) {
-      return selectedNode.id;
-    }
-    return sa?.entry_point_callers?.[0] || callableNodes[0]?.id || "";
-  }, [selectedNode, sa?.entry_point_callers, callableNodes]);
+  // --- Call Chain state ---
+  const [chainSearch, setChainSearch] = useState("");
+  const allCallableNodes = useMemo(() => {
+    const entrySet = new Set(sa?.entry_point_callers || []);
+    return [...scan.graph.nodes]
+      .filter((n) => ["function", "method", "route"].includes(n.kind))
+      .sort((a, b) => {
+        const aScore = entrySet.has(a.id) || a.kind === "route" ? 0 : 1;
+        const bScore = entrySet.has(b.id) || b.kind === "route" ? 0 : 1;
+        if (aScore !== bScore) return aScore - bScore;
+        return a.label.localeCompare(b.label);
+      });
+  }, [scan.graph.nodes, sa?.entry_point_callers]);
 
-  const [chainTarget, setChainTarget] = useState(defaultChainTarget);
+  const filteredCallableNodes = useMemo(() => {
+    const q = chainSearch.trim().toLowerCase();
+    const list = q
+      ? allCallableNodes.filter(
+          (n) => n.label.toLowerCase().includes(q) || (n.path || "").toLowerCase().includes(q)
+        )
+      : allCallableNodes;
+    return list.slice(0, 200);
+  }, [allCallableNodes, chainSearch]);
+
+  const [chainTarget, setChainTarget] = useState(
+    () =>
+      (selectedNode && ["function", "method", "route", "file", "module"].includes(selectedNode.kind)
+        ? selectedNode.id
+        : "") ||
+      sa?.entry_point_callers?.[0] ||
+      allCallableNodes[0]?.id ||
+      ""
+  );
   const [chainDepth, setChainDepth] = useState(5);
   const [chainDir, setChainDir] = useState<"both" | "callees" | "callers">("both");
   const [chainUnresolved, setChainUnresolved] = useState(true);
   const [chainReport, setChainReport] = useState<CallChainReport | null>(null);
   const [chainLoading, setChainLoading] = useState(false);
+  const [chainError, setChainError] = useState<string | null>(null);
+  const chainAbortRef = useRef<AbortController | null>(null);
 
   // --- Filters ---
   const [deadConf, setDeadConf] = useState<string>("all");
@@ -238,6 +263,8 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
   const [bndKind, setBndKind] = useState<string>("all");
   const [impactInput, setImpactInput] = useState("");
 
+  const prevScanAtRef = useRef<string>(scan.scanned_at);
+
   useEffect(() => {
     if (
       selectedNode &&
@@ -247,36 +274,64 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
     }
   }, [selectedNode?.id]);
 
+  // Reset cached state whenever repository/scan changes
   useEffect(() => {
-    const nextDefault = sa?.entry_point_callers?.[0] || callableNodes[0]?.id || "";
+    if (prevScanAtRef.current === scan.scanned_at) return;
+    prevScanAtRef.current = scan.scanned_at;
+    chainAbortRef.current?.abort();
+    const nextDefault =
+      (selectedNode &&
+      ["function", "method", "route", "file", "module"].includes(selectedNode.kind)
+        ? selectedNode.id
+        : "") ||
+      sa?.entry_point_callers?.[0] ||
+      allCallableNodes[0]?.id ||
+      "";
     setChainTarget(nextDefault);
     setChainReport(null);
+    setChainError(null);
+    setChainSearch("");
     setImpactInput("");
   }, [scan.scanned_at]);
 
-  useEffect(() => {
-    if (activeTab !== "call_chains" || !chainTarget) return;
-    let active = true;
+  const loadCallChain = (target: string) => {
+    if (!target) return;
+    chainAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    chainAbortRef.current = ctrl;
     setChainLoading(true);
+    setChainError(null);
     client
-      .callChain(chainTarget, chainDir, chainDepth, chainUnresolved)
+      .callChain(target, chainDir, chainDepth, chainUnresolved, { signal: ctrl.signal })
       .then((rep) => {
-        if (!active) return;
+        if (ctrl.signal.aborted) return;
         setChainReport(rep);
         onHighlightNodes(rep.nodes.filter((n) => !n.id.startsWith("unresolved:")).map((n) => n.id));
       })
-      .catch(() => {
-        if (active) setChainReport(null);
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setChainReport(null);
+        setChainError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
-        if (active) setChainLoading(false);
+        if (!ctrl.signal.aborted) setChainLoading(false);
       });
+  };
+
+  useEffect(() => {
+    if (activeTab !== "call_chains" || !chainTarget) return;
+    loadCallChain(chainTarget);
     return () => {
-      active = false;
+      chainAbortRef.current?.abort();
     };
   }, [activeTab, chainTarget, chainDir, chainDepth, chainUnresolved, client]);
 
-  const openPath = (path?: string | null, line?: number | null, endLine?: number | null, name?: string | null) => {
+  const openPath = (
+    path?: string | null,
+    line?: number | null,
+    endLine?: number | null,
+    name?: string | null
+  ) => {
     if (!path) return;
     onOpenSource({
       path,
@@ -339,34 +394,34 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
     {
       id: "dead_code",
       label: "Dead Code",
-      count: sa?.dead_code.length,
+      count: sa?.dead_code.length ?? 0,
       icon: <Trash2 className="w-3 h-3" />,
     },
     {
       id: "cycles",
-      label: "Cycles",
+      label: "Circular Deps",
       count: scan.architecture.circular_dependencies.length,
       icon: <RefreshCw className="w-3 h-3" />,
     },
     {
       id: "complexity",
       label: "Complexity",
-      count: sa?.complexity_metrics.filter((c) => c.exceeded_thresholds.length > 0).length,
+      count: sa?.complexity_metrics.filter((c) => c.exceeded_thresholds.length > 0).length ?? 0,
       icon: <Gauge className="w-3 h-3" />,
     },
     {
       id: "hotspots",
       label: "Hotspots",
-      count: sa?.hotspots.length,
+      count: sa?.hotspots.length ?? 0,
       icon: <Flame className="w-3 h-3" />,
     },
     {
       id: "boundaries",
       label: "Boundaries",
-      count: sa?.boundary_violations.length,
+      count: sa?.boundary_violations.length ?? 0,
       icon: <ShieldAlert className="w-3 h-3" />,
     },
-    { id: "impact", label: "Impact", icon: <Layers className="w-3 h-3" /> },
+    { id: "impact", label: "Change Impact", icon: <Layers className="w-3 h-3" /> },
   ];
 
   return (
@@ -375,20 +430,23 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
       <div className="px-3.5 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Sparkles className="w-4 h-4 text-cyan-300 shrink-0" />
-          <span className="font-semibold text-white truncate">
-            M14 Static Code Intelligence
-          </span>
+          <div className="min-w-0">
+            <div className="font-semibold text-white truncate">Code Intelligence</div>
+            <div className="text-[10px] text-slate-400 truncate">
+              Static structural analysis for {scan.repository.name}
+            </div>
+          </div>
         </div>
         <button
           onClick={onClose}
           className="text-slate-400 hover:text-white p-1 shrink-0"
-          title="Close intelligence panel"
+          title="Close code intelligence panel"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* 7-Tab Ribbon */}
+      {/* Tabs */}
       <div className="px-2 py-1.5 border-b border-slate-800/70 flex items-center gap-1 overflow-x-auto hud-scroll shrink-0">
         {tabs.map((t) => (
           <button
@@ -411,23 +469,34 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
         ))}
       </div>
 
-      {/* Body */}
+      {/* Tab Body */}
       <div className="flex-1 overflow-y-auto hud-scroll p-3 space-y-3">
         {activeTab === "call_chains" && (
           <div className="space-y-2.5">
             <div className="space-y-1.5">
-              <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                Trace Target (Function / Method / Route)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Trace Target ({allCallableNodes.length} callables)
+                </label>
+                <input
+                  value={chainSearch}
+                  onChange={(e) => setChainSearch(e.target.value)}
+                  placeholder="Filter list..."
+                  className="px-2 py-0.5 rounded bg-slate-950/90 border border-slate-700 text-[11px] text-slate-100 w-28 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
               <select
                 value={chainTarget}
                 onChange={(e) => setChainTarget(e.target.value)}
                 className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
               >
-                {chainTarget && !callableNodes.some((n) => n.id === chainTarget) && (
+                {allCallableNodes.length === 0 && (
+                  <option value="">No functions or routes discovered</option>
+                )}
+                {chainTarget && !filteredCallableNodes.some((n) => n.id === chainTarget) && (
                   <option value={chainTarget}>{chainTarget}</option>
                 )}
-                {callableNodes.map((n) => (
+                {filteredCallableNodes.map((n) => (
                   <option key={n.id} value={n.id}>
                     [{n.kind}] {n.label} — {n.path}
                   </option>
@@ -467,7 +536,28 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
             </div>
 
             {chainLoading ? (
-              <div className="text-slate-400 py-6 text-center">Tracing call chain...</div>
+              <div className="p-4 rounded-lg bg-slate-900/60 border border-slate-800 text-center space-y-2">
+                <div className="text-slate-300">Tracing static call chain...</div>
+                <button
+                  onClick={() => {
+                    chainAbortRef.current?.abort();
+                    setChainLoading(false);
+                  }}
+                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : chainError ? (
+              <div className="p-3 rounded-lg bg-red-950/40 border border-red-500/40 text-red-200 text-[11px] space-y-2">
+                <div>{chainError}</div>
+                <button
+                  onClick={() => loadCallChain(chainTarget)}
+                  className="px-2.5 py-1 rounded bg-red-500/20 hover:bg-red-500/35 text-red-100"
+                >
+                  Retry
+                </button>
+              </div>
             ) : chainReport ? (
               <>
                 <div className="grid grid-cols-4 gap-1.5 text-center text-[10px]">
@@ -487,15 +577,13 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
 
                 <CallChainGraphView
                   report={chainReport}
-                  onClickNode={(n) =>
-                    navigateEntity(n.id, n.path, n.line, n.end_line, n.label)
-                  }
+                  onClickNode={(n) => navigateEntity(n.id, n.path, n.line, n.end_line, n.label)}
                 />
 
                 {chainReport.recursive_cycles.length > 0 && (
                   <div className="p-2 rounded-lg bg-purple-950/30 border border-purple-500/35 text-[11px] space-y-1">
                     <div className="font-semibold text-purple-300">
-                      Recursive Call Cycles Detected ({chainReport.recursive_cycles.length})
+                      Recursive Calls ({chainReport.recursive_cycles.length})
                     </div>
                     {chainReport.recursive_cycles.slice(0, 6).map((cyc, idx) => (
                       <div key={idx} className="text-purple-100/90 font-mono text-[10px] truncate">
@@ -546,7 +634,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
                 {chainReport.upstream_paths.length > 0 && (
                   <div className="space-y-1">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-300">
-                      Upstream Caller Paths ({chainReport.upstream_paths.length})
+                      Upstream Callers ({chainReport.upstream_paths.length})
                     </div>
                     {chainReport.upstream_paths.slice(0, 12).map((p, i) => (
                       <div
@@ -597,13 +685,18 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
                 )}
               </>
             ) : (
-              <div className="text-slate-400 py-4 text-center">Select a callable node to trace.</div>
+              <div className="text-slate-400 py-4 text-center">
+                Select any function, method, or route above to inspect its call graph.
+              </div>
             )}
           </div>
         )}
 
         {activeTab === "dead_code" && (
           <div className="space-y-2.5">
+            <p className="text-[11px] text-slate-400">
+              Candidates identified without executing code. Entry points, framework routes, and test suites are protected; nothing is automatically deleted.
+            </p>
             <div className="flex flex-wrap gap-1.5">
               <select
                 value={deadConf}
@@ -637,7 +730,9 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
             </div>
 
             {deadFiltered.length === 0 ? (
-              <div className="text-slate-400 py-6 text-center">No matching dead-code candidates.</div>
+              <div className="text-slate-400 py-6 text-center">
+                No unused import or symbol candidates match the current filter.
+              </div>
             ) : (
               <div className="space-y-1.5">
                 {deadFiltered.slice(0, 120).map((d) => (
@@ -670,7 +765,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
                       }
                       className="text-[10px] text-cyan-400 hover:underline font-mono"
                     >
-                      {d.path}:{d.line}
+                      Open {d.path}:{d.line}
                     </button>
                   </div>
                 ))}
@@ -687,7 +782,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
               </div>
               {!sa || sa.sccs.length === 0 ? (
                 <div className="text-slate-400 text-[11px] py-2">
-                  No multi-module strongly connected components found.
+                  No multi-module strongly connected components detected — module dependencies are acyclic.
                 </div>
               ) : (
                 sa.sccs.map((scc) => (
@@ -700,7 +795,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
                         onClick={() => onHighlightNodes(scc.node_ids)}
                         className="font-semibold text-amber-200 hover:underline text-left"
                       >
-                        SCC ({scc.modules.length} modules, {scc.edge_count} edges)
+                        Cluster ({scc.modules.length} modules, {scc.edge_count} imports)
                       </button>
                       <span
                         className={`text-[10px] px-1.5 py-0.5 rounded border ${
@@ -744,39 +839,43 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
 
             <section className="space-y-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                Elementary Dependency Cycles ({scan.architecture.circular_dependencies.length})
+                Dependency Cycles ({scan.architecture.circular_dependencies.length})
               </div>
-              {scan.architecture.circular_dependencies.map((cyc, idx) => (
-                <div
-                  key={idx}
-                  className="p-2 rounded-lg bg-slate-900/70 border border-slate-800 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      onClick={() => onHighlightNodes(cyc.node_ids)}
-                      className="text-[11px] font-mono text-amber-200 hover:underline truncate text-left"
-                    >
-                      {cyc.cycle.join(" → ")}
-                    </button>
-                    <span
-                      className={`text-[9px] px-1 rounded border shrink-0 ${
-                        cyc.all_confirmed !== false ? CONF_STYLE.high : CONF_STYLE.medium
-                      }`}
-                    >
-                      {cyc.all_confirmed !== false ? "confirmed" : "uncertain"}
-                    </span>
+              {scan.architecture.circular_dependencies.length === 0 ? (
+                <div className="text-slate-400 text-[11px]">No circular import loops detected.</div>
+              ) : (
+                scan.architecture.circular_dependencies.map((cyc, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2 rounded-lg bg-slate-900/70 border border-slate-800 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        onClick={() => onHighlightNodes(cyc.node_ids)}
+                        className="text-[11px] font-mono text-amber-200 hover:underline truncate text-left"
+                      >
+                        {cyc.cycle.join(" → ")}
+                      </button>
+                      <span
+                        className={`text-[9px] px-1 rounded border shrink-0 ${
+                          cyc.all_confirmed !== false ? CONF_STYLE.high : CONF_STYLE.medium
+                        }`}
+                      >
+                        {cyc.all_confirmed !== false ? "confirmed" : "uncertain"}
+                      </span>
+                    </div>
+                    {(cyc.edges || []).map((e, i) => (
+                      <button
+                        key={i}
+                        onClick={() => openPath(e.source, e.line)}
+                        className="block w-full text-left text-[10px] text-cyan-300 hover:underline font-mono truncate"
+                      >
+                        {e.source}:{e.line || 1} — {e.statement}
+                      </button>
+                    ))}
                   </div>
-                  {(cyc.edges || []).map((e, i) => (
-                    <button
-                      key={i}
-                      onClick={() => openPath(e.source, e.line)}
-                      className="block w-full text-left text-[10px] text-cyan-300 hover:underline font-mono truncate"
-                    >
-                      {e.source}:{e.line || 1} — {e.statement}
-                    </button>
-                  ))}
-                </div>
-              ))}
+                ))
+              )}
             </section>
           </div>
         )}
@@ -820,95 +919,112 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
               </label>
             </div>
 
-            <div className="space-y-1.5">
-              {cxFiltered.slice(0, 120).map((cm) => (
-                <div
-                  key={cm.id}
-                  className="p-2 rounded-lg bg-slate-900/75 border border-slate-800 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
+            {cxFiltered.length === 0 ? (
+              <div className="text-slate-400 py-6 text-center">
+                No symbols match the selected complexity filter.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {cxFiltered.slice(0, 120).map((cm) => (
+                  <div
+                    key={cm.id}
+                    className="p-2 rounded-lg bg-slate-900/75 border border-slate-800 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        onClick={() =>
+                          navigateEntity(cm.target_id, cm.path, cm.line, cm.end_line, cm.name)
+                        }
+                        className="font-mono text-cyan-200 hover:underline font-medium truncate text-left"
+                      >
+                        [{cm.kind}] {cm.name}
+                      </button>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${SEV_STYLE[cm.severity]}`}
+                      >
+                        {cm.structural_complexity ?? "—"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-300">
+                      <span>CC: {cm.cyclomatic_complexity ?? "—"}</span>
+                      <span>• LOC: {cm.line_count ?? "—"}</span>
+                      <span>• Nest: {cm.nesting_depth ?? "—"}</span>
+                      <span>
+                        •{" "}
+                        {cm.kind === "class"
+                          ? `Methods: ${cm.method_count ?? "—"}`
+                          : `Params: ${cm.parameter_count ?? "—"}`}
+                      </span>
+                    </div>
+                    {cm.exceeded_thresholds.length > 0 && (
+                      <div className="text-[10px] text-amber-300 flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        {cm.exceeded_thresholds.join(" | ")}
+                      </div>
+                    )}
                     <button
                       onClick={() =>
                         navigateEntity(cm.target_id, cm.path, cm.line, cm.end_line, cm.name)
                       }
-                      className="font-mono text-cyan-200 hover:underline font-medium truncate text-left"
+                      className="text-[10px] text-slate-400 hover:text-cyan-300 font-mono"
                     >
-                      [{cm.kind}] {cm.name}
+                      Open {cm.path}:{cm.line}
                     </button>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${SEV_STYLE[cm.severity]}`}
-                    >
-                      {cm.structural_complexity ?? "—"}
-                    </span>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-300">
-                    <span>CC: {cm.cyclomatic_complexity ?? "—"}</span>
-                    <span>• LOC: {cm.line_count ?? "—"}</span>
-                    <span>• Nest: {cm.nesting_depth ?? "—"}</span>
-                    <span>
-                      • {cm.kind === "class" ? `Methods: ${cm.method_count ?? "—"}` : `Params: ${cm.parameter_count ?? "—"}`}
-                    </span>
-                  </div>
-                  {cm.exceeded_thresholds.length > 0 && (
-                    <div className="text-[10px] text-amber-300 flex items-center gap-1">
-                      <AlertTriangle className="w-3 h-3 shrink-0" />
-                      {cm.exceeded_thresholds.join(" | ")}
-                    </div>
-                  )}
-                  <button
-                    onClick={() =>
-                      navigateEntity(cm.target_id, cm.path, cm.line, cm.end_line, cm.name)
-                    }
-                    className="text-[10px] text-slate-400 hover:text-cyan-300 font-mono"
-                  >
-                    {cm.path}:{cm.line}
-                  </button>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {activeTab === "hotspots" && (
           <div className="space-y-2">
             <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-slate-700/70 text-[10px] text-slate-400">
-              Deterministic structural concentration score (coupling, calls, complexity, cycles). Not a runtime speed or defect probability metric.
+              Structural concentration index combining coupling, calls, complexity, and cycles. Not a runtime performance benchmark or bug prediction.
             </div>
-            {(sa?.hotspots || []).map((h) => (
-              <div
-                key={h.id}
-                className="p-2.5 rounded-lg bg-slate-900/75 border border-slate-800 space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    onClick={() => navigateEntity(h.node_id, h.path, h.line)}
-                    className="font-mono text-cyan-200 hover:underline font-medium truncate text-left"
-                  >
-                    #{h.rank} {h.path}
-                  </button>
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${SEV_STYLE[h.severity]}`}>
-                    {h.score}/100
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-cyan-400 via-amber-400 to-rose-400"
-                    style={{ width: `${Math.min(100, h.score)}%` }}
-                  />
-                </div>
-                <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-300">
-                  <span>In: {h.indicators.incoming_dependencies}</span>
-                  <span>Out: {h.indicators.outgoing_dependencies}</span>
-                  <span>Calls: {h.indicators.call_relationships}</span>
-                  <span>MaxCC: {h.indicators.max_cyclomatic ?? "—"}</span>
-                  <span>SCCs: {h.indicators.cycle_participations}</span>
-                  <span>Unres: {h.indicators.unresolved_relationships}</span>
-                </div>
-                {h.explanations.length > 0 && (
-                  <div className="text-[10px] text-slate-400">{h.explanations.join(" • ")}</div>
-                )}
+            {(sa?.hotspots || []).length === 0 ? (
+              <div className="text-slate-400 py-6 text-center">
+                No hotspot concentration recorded in this repository.
               </div>
-            ))}
+            ) : (
+              (sa?.hotspots || []).map((h) => (
+                <div
+                  key={h.id}
+                  className="p-2.5 rounded-lg bg-slate-900/75 border border-slate-800 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      onClick={() => navigateEntity(h.node_id, h.path, h.line)}
+                      className="font-mono text-cyan-200 hover:underline font-medium truncate text-left"
+                    >
+                      #{h.rank} {h.path}
+                    </button>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${SEV_STYLE[h.severity]}`}
+                    >
+                      {h.score}/100
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-cyan-400 via-amber-400 to-rose-400"
+                      style={{ width: `${Math.min(100, h.score)}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-300">
+                    <span>In: {h.indicators.incoming_dependencies}</span>
+                    <span>Out: {h.indicators.outgoing_dependencies}</span>
+                    <span>Calls: {h.indicators.call_relationships}</span>
+                    <span>MaxCC: {h.indicators.max_cyclomatic ?? "—"}</span>
+                    <span>Cycles: {h.indicators.cycle_participations}</span>
+                    <span>Unresolved: {h.indicators.unresolved_relationships}</span>
+                  </div>
+                  {h.explanations.length > 0 && (
+                    <div className="text-[10px] text-slate-400">{h.explanations.join(" • ")}</div>
+                  )}
+                </div>
+              ))
+            )}
           </div>
         )}
 
@@ -921,13 +1037,15 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
             >
               <option value="all">All Boundary Categories</option>
               <option value="layering-violation">Layering Violations</option>
-              <option value="unexpected-cross-subsystem">Cross-Subsystem Private</option>
+              <option value="unexpected-cross-subsystem">Cross-Subsystem Private Imports</option>
               <option value="circular-subsystem">Circular Subsystems</option>
               <option value="highly-coupled-module">Highly Coupled Modules</option>
               <option value="excessive-responsibility">Excessive Responsibility</option>
             </select>
             {bndFiltered.length === 0 ? (
-              <div className="text-slate-400 py-6 text-center">No boundary violations detected.</div>
+              <div className="text-slate-400 py-6 text-center">
+                No architectural boundary findings match the current filter.
+              </div>
             ) : (
               bndFiltered.map((b) => (
                 <div
@@ -936,7 +1054,9 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-white text-[11px]">{b.title}</span>
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${SEV_STYLE[b.severity]}`}>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${SEV_STYLE[b.severity]}`}
+                    >
                       {b.confidence}
                     </span>
                   </div>
@@ -948,7 +1068,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
                       }
                       className="text-[10px] text-cyan-300 hover:underline font-mono"
                     >
-                      {b.evidence[0].path}:{b.evidence[0].line ?? 1}
+                      Open {b.evidence[0].path}:{b.evidence[0].line ?? 1}
                     </button>
                   )}
                 </div>
@@ -963,22 +1083,53 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
               <input
                 value={impactInput}
                 onChange={(e) => setImpactInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && impactInput.trim() && onAnalyzeImpact(impactInput.trim())}
-                placeholder={selectedNode ? `Selected: ${selectedNode.label}` : "Enter file, class, or function..."}
+                onKeyDown={(e) =>
+                  e.key === "Enter" && impactInput.trim() && onAnalyzeImpact(impactInput.trim())
+                }
+                placeholder={
+                  selectedNode ? `Selected: ${selectedNode.label}` : "Enter file, class, or function..."
+                }
                 className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
               />
-              <button
-                onClick={() => {
-                  const target = impactInput.trim() || selectedNode?.id;
-                  if (target) onAnalyzeImpact(target);
-                }}
-                className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-200 text-xs font-medium"
-              >
-                Simulate
-              </button>
+              {impactLoading ? (
+                <button
+                  onClick={onCancelImpact}
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    const target = impactInput.trim() || selectedNode?.id;
+                    if (target) onAnalyzeImpact(target);
+                  }}
+                  disabled={!impactInput.trim() && !selectedNode}
+                  className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 disabled:opacity-45 border border-cyan-400/50 text-cyan-200 text-xs font-medium"
+                >
+                  Simulate
+                </button>
+              )}
             </div>
 
-            {impact ? (
+            {impactLoading ? (
+              <div className="p-4 rounded-lg bg-slate-900/60 border border-slate-800 text-center text-slate-300 space-y-2">
+                <div>Computing change impact...</div>
+              </div>
+            ) : impactError ? (
+              <div className="p-3 rounded-lg bg-red-950/40 border border-red-500/40 text-red-200 text-[11px] space-y-2">
+                <div>{impactError}</div>
+                <button
+                  onClick={() => {
+                    const target = impactInput.trim() || selectedNode?.id;
+                    if (target) onAnalyzeImpact(target);
+                  }}
+                  className="px-2.5 py-1 rounded bg-red-500/20 hover:bg-red-500/35 text-red-100"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : impact ? (
               <div className="space-y-2.5">
                 <div className="p-2.5 rounded-lg bg-slate-900/75 border border-cyan-500/30 text-[11px] text-slate-200 space-y-1.5">
                   <div>{impact.summary}</div>
@@ -1013,7 +1164,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
                 {(impact.complexity_metrics || []).length > 0 && (
                   <div className="space-y-1">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
-                      Related Complexity Metrics
+                      Complexity Metrics ({impact.complexity_metrics!.length})
                     </div>
                     {impact.complexity_metrics!.slice(0, 6).map((cm) => (
                       <button
@@ -1076,7 +1227,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
               </div>
             ) : (
               <div className="text-slate-400 py-4 text-center">
-                Select a node or enter a file/symbol target and click Simulate.
+                Select a node in the 3D universe or enter a file/symbol path above, then click Simulate.
               </div>
             )}
           </div>

@@ -8,12 +8,12 @@ import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -26,7 +26,7 @@ from neuroverse.intelligence.call_chains import analyze_call_chain
 from neuroverse.intelligence.impact import analyze_impact
 from neuroverse.models.result import ScanResult
 from neuroverse.models.testing import TestFramework, TestIntelligence
-from neuroverse.reports import generate_markdown_report
+from neuroverse.reports import generate_json_report, generate_markdown_report
 from neuroverse.scanner.paths import resolve_root
 from neuroverse.scanner.pipeline import ScanProgress, scan_repository
 from neuroverse.server.auth import (
@@ -53,6 +53,12 @@ class ImpactRequest(BaseModel):
     target: str
 
 
+class ReportRequest(BaseModel):
+    snapshot_id: str | None = None
+    repo_path: str | None = None
+    format: str = "markdown"
+
+
 class CallChainRequest(BaseModel):
     target: str
     direction: str = "both"
@@ -77,14 +83,18 @@ class ServerState:
         self.session_token = session_token
         self.repo_path: Path | None = resolve_root(initial_repo) if initial_repo else None
         self.latest_result: ScanResult | None = None
-        self.impact_cache: dict[str, dict[str, Any]] = {}
-        self.call_chain_cache: dict[tuple[str, str, int, bool], dict[str, Any]] = {}
+        self.latest_snapshot_id: str | None = None
+        self.scan_version: int = 0
+        self.impact_cache: dict[tuple[int, str], dict[str, Any]] = {}
+        self.call_chain_cache: dict[tuple[int, str, str, int, bool], dict[str, Any]] = {}
         self.watcher: RepositoryWatcher | None = None
         self.ws_clients: set[WebSocket] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
 
-    def set_scan_result(self, result: ScanResult) -> None:
+    def set_scan_result(self, result: ScanResult, *, snapshot_id: str | None = None) -> None:
         self.latest_result = result
+        self.latest_snapshot_id = snapshot_id
+        self.scan_version += 1
         self.impact_cache.clear()
         self.call_chain_cache.clear()
 
@@ -176,9 +186,9 @@ def create_app(
         except NeuroverseError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        state.set_scan_result(result)
         store = state.store()
         snap_id = store.save_snapshot(result) if store else None
+        state.set_scan_result(result, snapshot_id=snap_id)
         await state.broadcast(
             "scan_completed",
             {
@@ -225,13 +235,15 @@ def create_app(
             raise HTTPException(
                 status_code=404, detail="Run a scan before requesting impact analysis."
             )
-        cached = state.impact_cache.get(req.target)
+        cache_key = (state.scan_version, req.target)
+        cached = state.impact_cache.get(cache_key)
         if cached is not None:
             return cached
-        report = analyze_impact(state.latest_result, req.target).model_dump(mode="json")
+        report_obj = await asyncio.to_thread(analyze_impact, state.latest_result, req.target)
+        report = report_obj.model_dump(mode="json")
         if len(state.impact_cache) >= 256:
             state.impact_cache.clear()
-        state.impact_cache[req.target] = report
+        state.impact_cache[cache_key] = report
         return report
 
     @app.post("/api/intelligence/call-chain", dependencies=[Depends(require_token)])
@@ -243,17 +255,19 @@ def create_app(
                 status_code=400, detail="direction must be 'callers', 'callees', or 'both'."
             )
         depth = max(1, min(12, req.max_depth))
-        key = (req.target, req.direction, depth, req.include_unresolved)
+        key = (state.scan_version, req.target, req.direction, depth, req.include_unresolved)
         cached = state.call_chain_cache.get(key)
         if cached is not None:
             return cached
-        report = analyze_call_chain(
+        report_obj = await asyncio.to_thread(
+            analyze_call_chain,
             state.latest_result,
             req.target,
             direction=req.direction,
             max_depth=depth,
             include_unresolved=req.include_unresolved,
-        ).model_dump(mode="json")
+        )
+        report = report_obj.model_dump(mode="json")
         if len(state.call_chain_cache) >= 256:
             state.call_chain_cache.clear()
         state.call_chain_cache[key] = report
@@ -483,6 +497,7 @@ def create_app(
         snap = store.get_snapshot(snapshot_id)
         if snap is None:
             raise HTTPException(status_code=404, detail="Snapshot not found.")
+        state.set_scan_result(snap, snapshot_id=snapshot_id)
         return {"result": snap.model_dump(mode="json")}
 
     @app.post("/api/watch/start", dependencies=[Depends(require_token)])
@@ -504,12 +519,64 @@ def create_app(
         state.stop_watcher()
         return {"watching": False}
 
-    @app.post("/api/report", dependencies=[Depends(require_token)])
-    async def api_report() -> PlainTextResponse:
-        if state.latest_result is None:
-            raise HTTPException(status_code=404, detail="No scan result available to report.")
-        return PlainTextResponse(
-            generate_markdown_report(state.latest_result), media_type="text/markdown"
+    async def _build_report_response(
+        *,
+        snapshot_id: str | None = None,
+        repo_path: str | None = None,
+        fmt: str = "markdown",
+    ) -> PlainTextResponse | JSONResponse:
+        target_result: ScanResult | None = None
+        if snapshot_id:
+            store = state.store()
+            if store is not None:
+                target_result = store.get_snapshot(snapshot_id)
+        if target_result is None:
+            target_result = state.latest_result
+        if target_result is None:
+            resolved_store: HistoryStore | None = state.store()
+            if resolved_store is None and repo_path:
+                try:
+                    resolved_store = HistoryStore(default_db_path(resolve_root(repo_path)))
+                except NeuroverseError:
+                    resolved_store = None
+            if resolved_store is not None:
+                recent = resolved_store.list_snapshots(
+                    str(state.repo_path) if state.repo_path else None, limit=1
+                )
+                if recent:
+                    target_result = resolved_store.get_snapshot(recent[0].id)
+                    if target_result is not None:
+                        state.set_scan_result(target_result, snapshot_id=recent[0].id)
+        if target_result is None:
+            raise HTTPException(
+                status_code=404, detail="No scan result available to report. Run a scan first."
+            )
+        if fmt.lower() == "json":
+            payload = await asyncio.to_thread(generate_json_report, target_result)
+            return JSONResponse(payload)
+        md = await asyncio.to_thread(generate_markdown_report, target_result)
+        return PlainTextResponse(md, media_type="text/markdown")
+
+    @app.post("/api/report", dependencies=[Depends(require_token)], response_model=None)
+    async def api_report_post(
+        req: Annotated[ReportRequest | None, Body()] = None,
+        format: str = Query(default="markdown"),
+    ) -> PlainTextResponse | JSONResponse:
+        chosen_fmt = req.format if req is not None else format
+        return await _build_report_response(
+            snapshot_id=req.snapshot_id if req is not None else None,
+            repo_path=req.repo_path if req is not None else None,
+            fmt=chosen_fmt,
+        )
+
+    @app.get("/api/report", dependencies=[Depends(require_token)], response_model=None)
+    async def api_report_get(
+        snapshot_id: str | None = Query(default=None),
+        repo_path: str | None = Query(default=None),
+        format: str = Query(default="markdown"),
+    ) -> PlainTextResponse | JSONResponse:
+        return await _build_report_response(
+            snapshot_id=snapshot_id, repo_path=repo_path, fmt=format
         )
 
     @app.websocket("/ws")

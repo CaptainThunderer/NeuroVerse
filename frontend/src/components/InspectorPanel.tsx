@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -27,6 +27,9 @@ interface InspectorPanelProps {
   findings: Finding[];
   moduleInfo?: ModuleInfo;
   impact: ImpactReport | null;
+  impactLoading: boolean;
+  impactError: string | null;
+  impactRequestedTarget: string | null;
   isCollapsedDir: boolean;
   isolateSelected: boolean;
   hopDepth: 1 | 2;
@@ -35,6 +38,7 @@ interface InspectorPanelProps {
   onDrillInto: (node: GraphNode) => void;
   onToggleCollapseDir: (dirPath: string) => void;
   onAnalyzeImpact: (nodeId: string) => void;
+  onCancelImpact: () => void;
   onTraceCallChain?: (nodeId: string) => void;
   onSelectNodeById: (nodeId: string) => void;
   onOpenSource: (target: SourceTarget) => void;
@@ -62,6 +66,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   findings,
   moduleInfo,
   impact,
+  impactLoading,
+  impactError,
+  impactRequestedTarget,
   isCollapsedDir,
   isolateSelected,
   hopDepth,
@@ -70,12 +77,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onDrillInto,
   onToggleCollapseDir,
   onAnalyzeImpact,
+  onCancelImpact,
   onTraceCallChain,
   onSelectNodeById,
   onOpenSource,
   onClose,
 }) => {
   const [tab, setTab] = useState<"relations" | "impact">("relations");
+  const hasImpactForNode = Boolean(
+    impact && (impact.target === node.id || impactRequestedTarget === node.id)
+  );
+
+  useEffect(() => {
+    if (tab === "impact" && !hasImpactForNode && !impactLoading && !impactError) {
+      onAnalyzeImpact(node.id);
+    }
+  }, [tab, node.id, hasImpactForNode, impactLoading, impactError]);
+
   const nodeMap = useMemo(() => new Map(allNodes.map((n) => [n.id, n])), [allNodes]);
 
   const incoming = useMemo(() => edges.filter((e) => e.target === node.id), [edges, node.id]);
@@ -284,7 +302,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <button
             onClick={() => onTraceCallChain(node.id)}
             className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/35 border border-purple-400/40 text-purple-200 text-xs font-medium transition"
-            title="Open multi-level M14 Call Chain Explorer"
+            title="Trace multi-level call chain"
           >
             <Code2 className="w-3.5 h-3.5" />
             Call Chain
@@ -363,7 +381,31 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       <div className="flex-1 overflow-y-auto hud-scroll pr-1 space-y-4 mt-3">
         {tab === "impact" ? (
           <div className="space-y-3 text-xs">
-            {impact && impact.target === node.id ? (
+            {impactLoading ? (
+              <div className="p-4 rounded-lg bg-slate-900/70 border border-slate-800 text-center space-y-2.5">
+                <div className="text-slate-200 font-medium">Computing impact analysis...</div>
+                <div className="text-[11px] text-slate-400">
+                  Traversing graph dependencies, callers, routes, and tests for {node.label}
+                </div>
+                <button
+                  onClick={onCancelImpact}
+                  className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 text-xs"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : impactError ? (
+              <div className="p-3 rounded-lg bg-red-950/45 border border-red-500/40 text-red-200 space-y-2">
+                <div className="font-medium">Impact analysis failed</div>
+                <div className="text-[11px] text-red-200/90">{impactError}</div>
+                <button
+                  onClick={() => onAnalyzeImpact(node.id)}
+                  className="px-3 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/35 border border-red-400/40 text-red-100 text-xs"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : hasImpactForNode && impact ? (
               <>
                 <div className="p-2.5 rounded-lg bg-orange-950/35 border border-orange-500/35 space-y-1.5">
                   <div className="font-semibold text-orange-300 uppercase tracking-wider text-[11px]">
@@ -498,7 +540,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 )}
               </>
             ) : (
-              <div className="text-slate-400 py-4 text-center">Computing impact analysis...</div>
+              <div className="p-4 rounded-lg bg-slate-900/60 border border-slate-800 text-center space-y-2">
+                <div className="text-slate-300">
+                  Run static change impact simulation for <span className="text-cyan-300">{node.label}</span>.
+                </div>
+                <button
+                  onClick={() => onAnalyzeImpact(node.id)}
+                  className="px-3 py-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/35 border border-orange-400/50 text-orange-100 text-xs font-medium"
+                >
+                  Compute Change Impact
+                </button>
+              </div>
             )}
           </div>
         ) : (

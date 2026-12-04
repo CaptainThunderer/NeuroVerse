@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Check,
   Clock,
   Compass,
+  Copy,
+  Download,
   Eye,
   FileText,
   FolderOpen,
@@ -13,6 +16,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  X,
 } from "lucide-react";
 import { NeuroverseClient, resolveConnection } from "./api/client";
 import { AggregateEdgeInspector } from "./components/AggregateEdgeInspector";
@@ -41,7 +45,9 @@ import type {
 export function App() {
   const [client, setClient] = useState<NeuroverseClient | null>(null);
   const [repoPath, setRepoPath] = useState(".");
+  const [repoPickerOpen, setRepoPickerOpen] = useState(false);
   const [scan, setScan] = useState<ScanResult | null>(null);
+  const [activeSnapshotId, setActiveSnapshotId] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanStage, setScanStage] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -59,63 +65,112 @@ export function App() {
   const [legendOpen, setLegendOpen] = useState(false);
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
   const [resetCameraSignal, setResetCameraSignal] = useState(0);
-  const [impact, setImpact] = useState<ImpactReport | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
 
+  // Impact Explorer state with caching & cancellation
+  const [impact, setImpact] = useState<ImpactReport | null>(null);
+  const [impactLoading, setImpactLoading] = useState(false);
+  const [impactError, setImpactError] = useState<string | null>(null);
+  const [impactRequestedTarget, setImpactRequestedTarget] = useState<string | null>(null);
+  const impactAbortRef = useRef<AbortController | null>(null);
+  const impactCacheRef = useRef<Map<string, ImpactReport>>(new Map());
+
+  // Report Modal state
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [reportText, setReportText] = useState<string | null>(null);
+  const [reportJson, setReportJson] = useState<string | null>(null);
+  const [reportFormat, setReportFormat] = useState<"markdown" | "json">("markdown");
+  const [reportCopied, setReportCopied] = useState(false);
+  const reportAbortRef = useRef<AbortController | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
   const [showTests, setShowTests] = useState(false);
   const [intelligenceOpen, setIntelligenceOpen] = useState(false);
   const [intelligenceTab, setIntelligenceTab] = useState<IntelligenceTab>("call_chains");
   const [extraHighlightIds, setExtraHighlightIds] = useState<string[]>([]);
   const [watching, setWatching] = useState(false);
+  const [filesChangedNotice, setFilesChangedNotice] = useState<number>(0);
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
-  const [reportText, setReportText] = useState<string | null>(null);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
+    let active = true;
     resolveConnection().then(async (conn) => {
+      if (!active) return;
       const c = new NeuroverseClient(conn);
       setClient(c);
       try {
         const h = await c.health();
+        if (!active) return;
         if (h.repo_path) setRepoPath(h.repo_path);
         if (h.has_scan) {
           const latest = await c.latestScan();
+          if (!active) return;
           setScan(latest.result);
           const hist = await c.history();
-          setSnapshots(hist.snapshots);
+          if (active) setSnapshots(hist.snapshots);
         }
       } catch {
-        // backend may not have scanned yet
+        // Backend may not have scanned yet
       }
       ws = c.connectWebSocket((event, data) => {
         if (event === "scan_progress") {
           setScanStage(String(data.stage || ""));
         } else if (event === "files_changed") {
-          setScanStage(`Changed: ${(data.paths as string[])?.length || 0} file(s)`);
+          const cnt = Array.isArray(data.paths) ? data.paths.length : 1;
+          setFilesChangedNotice((prev) => prev + cnt);
         }
       });
     });
-    return () => ws?.close();
+    return () => {
+      active = false;
+      ws?.close();
+    };
   }, []);
 
-  const handleScan = async () => {
+  const resetAnalysisUiState = () => {
+    impactAbortRef.current?.abort();
+    reportAbortRef.current?.abort();
+    impactCacheRef.current.clear();
+    setSelectedNode(null);
+    setSelectedAggEdge(null);
+    setSourceTarget(null);
+    setSourceExpanded(false);
+    setBreadcrumbs([]);
+    setExpandedIds(new Set());
+    setSearchQuery("");
+    setIsolateSelected(false);
+    setImpact(null);
+    setImpactLoading(false);
+    setImpactError(null);
+    setImpactRequestedTarget(null);
+    setExtraHighlightIds([]);
+    setReportOpen(false);
+    setReportText(null);
+    setReportJson(null);
+    setReportError(null);
+    setReportLoading(false);
+    setFilesChangedNotice(0);
+    setRepoPickerOpen(false);
+  };
+
+  const handleScan = async (overridePath?: string) => {
+    const targetPath = (overridePath ?? repoPath).trim() || ".";
     if (!client || scanning) return;
+    if (overridePath !== undefined) setRepoPath(overridePath);
+    if (watching) {
+      client.stopWatch().catch(() => {});
+      setWatching(false);
+    }
     setScanning(true);
     setError(null);
     setScanStage("starting");
     try {
-      const res = await client.scan(repoPath);
+      const res = await client.scan(targetPath);
+      resetAnalysisUiState();
       setScan(res.result);
-      setSelectedNode(null);
-      setSelectedAggEdge(null);
-      setSourceTarget(null);
-      setSourceExpanded(false);
-      setBreadcrumbs([]);
-      setExpandedIds(new Set());
-      setSearchQuery("");
-      setIsolateSelected(false);
-      setImpact(null);
-      setExtraHighlightIds([]);
+      setActiveSnapshotId(res.snapshot_id ?? null);
       const hist = await client.history();
       setSnapshots(hist.snapshots);
     } catch (err) {
@@ -127,60 +182,182 @@ export function App() {
   };
 
   const handlePickFolder = async () => {
-    const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<string | null> } })
-      .__TAURI_INTERNALS__;
+    const tauri = (
+      window as unknown as {
+        __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<string | null> };
+      }
+    ).__TAURI_INTERNALS__;
     if (tauri?.invoke) {
       try {
         const chosen = await tauri.invoke("pick_repository_folder");
         if (chosen) setRepoPath(chosen);
+        return;
       } catch {
-        // user cancelled
+        // user cancelled or unavailable
       }
     }
+    setRepoPickerOpen((o) => !o);
   };
 
-  const handleAnalyzeImpact = async (nodeId: string) => {
-    if (!client) return;
+  const recentRepoPaths = useMemo(() => {
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    for (const s of snapshots) {
+      if (s.repo_path && !seen.has(s.repo_path)) {
+        seen.add(s.repo_path);
+        paths.push(s.repo_path);
+      }
+    }
+    return paths;
+  }, [snapshots]);
+
+  const handleCancelImpact = () => {
+    impactAbortRef.current?.abort();
+    setImpactLoading(false);
+  };
+
+  const handleAnalyzeImpact = async (target: string) => {
+    if (!client || !scan) return;
+    if (impactLoading && impactRequestedTarget === target) return;
+
+    const cacheKey = `${scan.scanned_at}:${target}`;
+    const cached = impactCacheRef.current.get(cacheKey);
+    if (cached) {
+      setImpact(cached);
+      setImpactError(null);
+      setImpactLoading(false);
+      setImpactRequestedTarget(target);
+      return;
+    }
+
+    impactAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    impactAbortRef.current = ctrl;
+    setImpactRequestedTarget(target);
+    setImpactLoading(true);
+    setImpactError(null);
+
     try {
-      const rep = await client.impact(nodeId);
+      const rep = await client.impact(target, { signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
+      impactCacheRef.current.set(cacheKey, rep);
       setImpact(rep);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setImpactError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (!ctrl.signal.aborted) setImpactLoading(false);
     }
   };
 
   const handleToggleWatch = async () => {
     if (!client) return;
-    if (watching) {
-      await client.stopWatch();
-      setWatching(false);
-    } else {
-      await client.startWatch(repoPath);
-      setWatching(true);
-    }
-  };
-
-  const handleExportReport = async () => {
-    if (!client) return;
+    setError(null);
     try {
-      const md = await client.generateReport();
-      setReportText(md);
+      if (watching) {
+        await client.stopWatch();
+        setWatching(false);
+      } else {
+        await client.startWatch(repoPath);
+        setFilesChangedNotice(0);
+        setWatching(true);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
   };
 
+  const fetchReport = async (fmt: "markdown" | "json") => {
+    if (!client || reportLoading) return;
+    reportAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    reportAbortRef.current = ctrl;
+
+    setReportOpen(true);
+    setReportFormat(fmt);
+    setReportLoading(true);
+    setReportError(null);
+    setReportCopied(false);
+
+    try {
+      const payload = await client.generateReport(
+        {
+          snapshotId: activeSnapshotId,
+          repoPath: scan?.repository.root_path ?? repoPath,
+          format: fmt,
+        },
+        { signal: ctrl.signal }
+      );
+      if (ctrl.signal.aborted) return;
+      if (fmt === "json") {
+        setReportJson(JSON.stringify(payload, null, 2));
+      } else {
+        setReportText(String(payload));
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setReportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (!ctrl.signal.aborted) setReportLoading(false);
+    }
+  };
+
+  const handleExportReport = () => {
+    if (reportLoading) return;
+    if (reportFormat === "json") {
+      void fetchReport("json");
+    } else {
+      void fetchReport("markdown");
+    }
+  };
+
+  const handleSwitchReportFormat = (fmt: "markdown" | "json") => {
+    setReportFormat(fmt);
+    if (fmt === "markdown" && reportText === null) {
+      void fetchReport("markdown");
+    } else if (fmt === "json" && reportJson === null) {
+      void fetchReport("json");
+    }
+  };
+
+  const handleDownloadReport = () => {
+    const isJson = reportFormat === "json";
+    const content = isJson ? reportJson : reportText;
+    if (!content) return;
+    const blob = new Blob([content], {
+      type: isJson ? "application/json;charset=utf-8" : "text/markdown;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeName = (scan?.repository.name || "neuroverse").replace(/[^a-zA-Z0-9._-]/g, "_");
+    a.href = url;
+    a.download = `${safeName}-report.${isJson ? "json" : "md"}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopyReport = async () => {
+    const content = reportFormat === "json" ? reportJson : reportText;
+    if (!content || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      setReportCopied(true);
+      window.setTimeout(() => setReportCopied(false), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
   const handleLoadSnapshot = async (id: string) => {
     if (!client) return;
+    setError(null);
     try {
       const res = await client.snapshot(id);
+      resetAnalysisUiState();
       setScan(res.result);
-      setSelectedNode(null);
-      setSelectedAggEdge(null);
-      setSourceTarget(null);
-      setSourceExpanded(false);
-      setBreadcrumbs([]);
-      setExpandedIds(new Set());
+      setActiveSnapshotId(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -219,6 +396,26 @@ export function App() {
     });
   };
 
+  const expandAncestorsForNode = (n: GraphNode) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (n.kind === "dependency" || n.kind === "external_package") next.add(DEPS_GROUP_ID);
+      if (n.kind === "route" || n.kind === "api_call") next.add(ROUTES_GROUP_ID);
+      if (n.path) {
+        const parts = n.path.split("/");
+        for (let i = 1; i < parts.length; i++) {
+          next.add(`dir:${parts.slice(0, i).join("/")}`);
+        }
+        next.add(`file:${n.path}`);
+        next.add(`module:${n.path}`);
+      }
+      if (typeof n.attributes?.parent_class === "string" && n.path) {
+        next.add(`class:${n.path}:${n.attributes.parent_class}`);
+      }
+      return next;
+    });
+  };
+
   const handleDrillInto = (n: GraphNode) => {
     if (n.id === DEPS_GROUP_ID || n.id === ROUTES_GROUP_ID) {
       toggleExpand(n.id);
@@ -238,27 +435,35 @@ export function App() {
       setSelectedNode(null);
       return;
     }
+    if (n) {
+      expandAncestorsForNode(n);
+    }
     setSelectedNode(n);
     setSelectedAggEdge(null);
     if (!n) {
+      impactAbortRef.current?.abort();
       setImpact(null);
+      setImpactLoading(false);
+      setImpactError(null);
+      setImpactRequestedTarget(null);
       setIsolateSelected(false);
     } else if (
       sourceTarget !== null &&
       n.path &&
       ["file", "module", "class", "function", "method", "route", "api_call"].includes(n.kind)
     ) {
-      // Keep source viewer synchronized when already open
       setSourceTarget({
         path: n.path,
         startLine: n.line ?? 1,
-        endLine: typeof n.attributes?.end_line === "number" ? n.attributes.end_line : n.line ?? 1,
+        endLine:
+          typeof n.attributes?.end_line === "number" ? n.attributes.end_line : n.line ?? 1,
         symbolName: ["class", "function", "method", "route", "api_call"].includes(n.kind)
           ? n.label
           : null,
         symbolKind: n.kind,
         signature: typeof n.attributes?.parameters === "string" ? n.attributes.parameters : null,
-        parentLabel: typeof n.attributes?.parent_class === "string" ? n.attributes.parent_class : null,
+        parentLabel:
+          typeof n.attributes?.parent_class === "string" ? n.attributes.parent_class : null,
       });
     }
   };
@@ -275,17 +480,21 @@ export function App() {
     if (!scan) return;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return;
-    const exact = scan.graph.nodes.find((n) => n.label.toLowerCase() === q || (n.path || "").toLowerCase() === q);
+    const exact = scan.graph.nodes.find(
+      (n) => n.label.toLowerCase() === q || (n.path || "").toLowerCase() === q
+    );
     const partial =
       exact ||
-      scan.graph.nodes.find((n) => n.label.toLowerCase().includes(q) || (n.path || "").toLowerCase().includes(q));
+      scan.graph.nodes.find(
+        (n) => n.label.toLowerCase().includes(q) || (n.path || "").toLowerCase().includes(q)
+      );
     if (partial) {
-      setSelectedNode(partial);
-      setSelectedAggEdge(null);
+      handleSelectNode(partial);
     }
   };
 
   const handleCollapseToOverview = () => {
+    impactAbortRef.current?.abort();
     setSelectedNode(null);
     setSelectedAggEdge(null);
     setSourceTarget(null);
@@ -295,6 +504,9 @@ export function App() {
     setSearchQuery("");
     setIsolateSelected(false);
     setImpact(null);
+    setImpactLoading(false);
+    setImpactError(null);
+    setImpactRequestedTarget(null);
     setExtraHighlightIds([]);
     setResetCameraSignal((n) => n + 1);
   };
@@ -327,9 +539,7 @@ export function App() {
           <div className="w-20 h-20 rounded-full border border-cyan-400/40 bg-cyan-500/10 flex items-center justify-center mb-5 shadow-[0_0_32px_rgba(0,240,255,0.16)]">
             <Globe className="w-10 h-10 text-cyan-400" />
           </div>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-100">
-            NEUROVERSE
-          </h1>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-100">NEUROVERSE</h1>
           <p className="text-sm text-slate-400 max-w-md mt-2">
             Enter a repository path above and launch a read-only scan to materialize your software architecture in 3D.
           </p>
@@ -356,16 +566,20 @@ export function App() {
       {/* Non-overlapping Flex HUD Overlay */}
       <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-3 sm:p-4 gap-3">
         {/* Top Floating Command Bar */}
-        <header className="hud-glass pointer-events-auto rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+        <header className="hud-glass pointer-events-auto relative rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
             <span className="text-sm font-bold tracking-wider text-cyan-300 shrink-0">
               NEUROVERSE
             </span>
-            <div className="flex items-center gap-1.5 bg-slate-950/80 border border-slate-700/80 rounded-xl px-2.5 py-1 min-w-0 flex-1 sm:flex-initial">
+            <div className="relative flex items-center gap-1.5 bg-slate-950/80 border border-slate-700/80 rounded-xl px-2.5 py-1 min-w-0 flex-1 sm:flex-initial">
               <button
                 onClick={handlePickFolder}
                 className="text-slate-400 hover:text-cyan-300 shrink-0"
-                title="Browse repository folder"
+                title={
+                  recentRepoPaths.length > 0
+                    ? "Browse or switch recent repositories"
+                    : "Browse repository folder"
+                }
               >
                 <FolderOpen className="w-4 h-4" />
               </button>
@@ -377,9 +591,41 @@ export function App() {
                 aria-label="Repository path"
                 className="bg-transparent text-xs text-slate-100 w-full sm:w-44 md:w-52 lg:w-64 focus:outline-none min-w-0"
               />
+              {repoPickerOpen && (
+                <div className="hud-glass absolute left-0 top-9 z-50 w-72 rounded-xl p-2 text-xs space-y-1 shadow-xl">
+                  <div className="flex items-center justify-between px-1.5 pb-1 border-b border-slate-800 text-[10px] uppercase tracking-wider text-cyan-300">
+                    <span>Repositories</span>
+                    <button
+                      onClick={() => setRepoPickerOpen(false)}
+                      className="text-slate-400 hover:text-white"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  {recentRepoPaths.length === 0 ? (
+                    <div className="px-2 py-1.5 text-[11px] text-slate-400">
+                      Enter a local repository directory path above and click Scan.
+                    </div>
+                  ) : (
+                    recentRepoPaths.map((rp) => (
+                      <button
+                        key={rp}
+                        onClick={() => {
+                          setRepoPickerOpen(false);
+                          void handleScan(rp);
+                        }}
+                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-800/80 text-slate-200 truncate font-mono text-[11px]"
+                        title={rp}
+                      >
+                        {rp}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
             <button
-              onClick={handleScan}
+              onClick={() => handleScan()}
               disabled={scanning || !client}
               className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 active:scale-[0.98] border border-cyan-400/50 text-cyan-100 text-xs font-semibold transition disabled:opacity-50 shrink-0"
             >
@@ -399,6 +645,15 @@ export function App() {
                   aria-label="Locate node"
                   className="bg-transparent text-xs text-slate-100 w-24 md:w-32 lg:w-40 focus:outline-none"
                 />
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery("")}
+                    className="text-slate-400 hover:text-white text-[10px]"
+                    title="Clear search"
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
 
               <button
@@ -408,7 +663,7 @@ export function App() {
                     ? "bg-cyan-500/25 border-cyan-400/60 text-cyan-100"
                     : "bg-slate-900/85 hover:bg-slate-800 border-slate-700 text-slate-200"
                 }`}
-                title="Open M14 Static Analysis & Code Intelligence"
+                title="Open Code Intelligence"
               >
                 <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
                 Intelligence
@@ -429,7 +684,7 @@ export function App() {
                     ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
                     : "bg-slate-900/85 hover:bg-slate-800 border-slate-700 text-slate-300"
                 }`}
-                title="Toggle Watchdog file monitor"
+                title="Toggle live file monitor"
               >
                 <Eye className="w-3.5 h-3.5" />
                 {watching ? "Watching" : "Watch"}
@@ -437,10 +692,12 @@ export function App() {
 
               <button
                 onClick={handleExportReport}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 flex items-center gap-1 shrink-0 transition"
+                disabled={reportLoading}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 disabled:opacity-55 border border-slate-700 text-xs text-slate-200 flex items-center gap-1 shrink-0 transition"
+                title="Generate diagnostic report"
               >
                 <FileText className="w-3.5 h-3.5 text-cyan-400" />
-                Report
+                {reportLoading ? "Generating..." : "Report"}
               </button>
 
               <div
@@ -455,11 +712,32 @@ export function App() {
                 }`}
               >
                 {scan.health.status.toUpperCase()}
-                {scan.health.score !== null && scan.health.score !== undefined ? ` (${scan.health.score})` : ""}
+                {scan.health.score !== null && scan.health.score !== undefined
+                  ? ` (${scan.health.score})`
+                  : ""}
               </div>
             </div>
           )}
         </header>
+
+        {/* Live Watch Change Prompt */}
+        {filesChangedNotice > 0 && !scanning && (
+          <div className="pointer-events-auto self-center px-3.5 py-1.5 rounded-xl bg-cyan-950/90 border border-cyan-500/50 text-cyan-100 text-xs flex items-center gap-2.5">
+            <span>{filesChangedNotice} file change event(s) detected</span>
+            <button
+              onClick={() => handleScan()}
+              className="px-2 py-0.5 rounded bg-cyan-500/30 hover:bg-cyan-500/45 text-cyan-100 font-semibold"
+            >
+              Rescan Now
+            </button>
+            <button
+              onClick={() => setFilesChangedNotice(0)}
+              className="text-cyan-300 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {/* Error Banner */}
         {error && (
@@ -472,11 +750,11 @@ export function App() {
           </div>
         )}
 
-        {/* Middle HUD Row: Left Stack (Level Pill + Breadcrumbs + Group Toggles + Timeline) | Right Stack (Inspector) */}
+        {/* Middle HUD Row */}
         <div className="flex-1 min-h-0 flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-2 max-h-full overflow-hidden">
+          <div className="flex flex-col gap-2 max-h-full overflow-hidden min-h-0">
             {scan && progressiveView && (
-              <div className="hud-glass pointer-events-auto rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs flex-wrap max-w-md">
+              <div className="hud-glass pointer-events-auto rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs flex-wrap max-w-md shrink-0">
                 <span className="flex items-center gap-1.5 font-medium text-cyan-300">
                   <Layers className="w-3.5 h-3.5" />
                   {progressiveView.levelLabel}
@@ -496,7 +774,7 @@ export function App() {
             )}
 
             {scan && breadcrumbs.length > 0 && (
-              <div className="hud-glass pointer-events-auto rounded-xl px-3 py-1.5 flex items-center gap-1.5 text-xs flex-wrap max-w-md">
+              <div className="hud-glass pointer-events-auto rounded-xl px-3 py-1.5 flex items-center gap-1.5 text-xs flex-wrap max-w-md shrink-0">
                 <button
                   onClick={handleCollapseToOverview}
                   className="text-cyan-300 hover:underline font-medium"
@@ -520,8 +798,56 @@ export function App() {
               </div>
             )}
 
+            {scan && mode === "diagnostic" && !intelligenceOpen && (
+              <div className="hud-glass pointer-events-auto w-80 rounded-xl p-3 text-xs space-y-2 max-h-64 overflow-y-auto hud-scroll shrink-0">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-amber-300 uppercase tracking-wider text-[11px]">
+                    Diagnostic Findings ({scan.findings.length})
+                  </span>
+                  <button
+                    onClick={() => {
+                      setIntelligenceTab("dead_code");
+                      setIntelligenceOpen(true);
+                    }}
+                    className="text-[10px] text-cyan-300 hover:underline"
+                  >
+                    Open Intelligence →
+                  </button>
+                </div>
+                {scan.findings.length === 0 ? (
+                  <p className="text-slate-400 text-[11px]">
+                    No API or import warnings recorded in this scan.
+                  </p>
+                ) : (
+                  scan.findings.slice(0, 12).map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => {
+                        if (f.node_ids[0]) handleSelectNodeById(f.node_ids[0]);
+                        if (f.evidence[0]?.path) {
+                          setSourceTarget({
+                            path: f.evidence[0].path,
+                            startLine: f.evidence[0].line ?? 1,
+                          });
+                        }
+                      }}
+                      className="w-full text-left p-2 rounded-lg bg-slate-900/75 hover:bg-slate-800 border border-slate-800 space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-100 font-medium truncate">{f.title}</span>
+                        <span className="text-[10px] uppercase text-amber-300 shrink-0">
+                          {f.severity}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">{f.message}</div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
             {scan && mode === "timeline" && (
-              <div className="hud-glass pointer-events-auto w-72 rounded-xl p-3 text-xs space-y-2 max-h-72 overflow-y-auto hud-scroll">
+              <div className="hud-glass pointer-events-auto w-72 rounded-xl p-3 text-xs space-y-2 max-h-72 overflow-y-auto hud-scroll shrink-0">
                 <div className="font-semibold text-cyan-300 uppercase tracking-wider text-[11px]">
                   Historical Snapshots ({snapshots.length})
                 </div>
@@ -532,7 +858,11 @@ export function App() {
                     <button
                       key={s.id}
                       onClick={() => handleLoadSnapshot(s.id)}
-                      className="w-full text-left p-2 rounded-lg bg-slate-900/70 hover:bg-slate-800 border border-slate-700/60 transition"
+                      className={`w-full text-left p-2 rounded-lg border transition ${
+                        activeSnapshotId === s.id
+                          ? "bg-cyan-500/15 border-cyan-400/50"
+                          : "bg-slate-900/70 hover:bg-slate-800 border-slate-700/60"
+                      }`}
                     >
                       <div className="flex justify-between text-slate-200 font-medium">
                         <span>{s.health_status.toUpperCase()}</span>
@@ -555,7 +885,10 @@ export function App() {
                     onChangeTab={setIntelligenceTab}
                     selectedNode={selectedNode}
                     impact={impact}
+                    impactLoading={impactLoading}
+                    impactError={impactError}
                     onAnalyzeImpact={handleAnalyzeImpact}
+                    onCancelImpact={handleCancelImpact}
                     onSelectNodeById={handleSelectNodeById}
                     onOpenSource={(t) => setSourceTarget(t)}
                     onHighlightNodes={(ids) => setExtraHighlightIds(ids)}
@@ -589,6 +922,9 @@ export function App() {
               findings={scan.findings}
               moduleInfo={selectedModule}
               impact={impact}
+              impactLoading={impactLoading}
+              impactError={impactError}
+              impactRequestedTarget={impactRequestedTarget}
               isCollapsedDir={Boolean(!expandedIds.has(selectedNode.id))}
               isolateSelected={isolateSelected}
               hopDepth={hopDepth}
@@ -597,6 +933,7 @@ export function App() {
               onDrillInto={handleDrillInto}
               onToggleCollapseDir={() => toggleExpand(selectedNode.id)}
               onAnalyzeImpact={handleAnalyzeImpact}
+              onCancelImpact={handleCancelImpact}
               onTraceCallChain={(nid) => {
                 handleSelectNodeById(nid);
                 setIntelligenceTab("call_chains");
@@ -605,8 +942,12 @@ export function App() {
               onSelectNodeById={handleSelectNodeById}
               onOpenSource={(t) => setSourceTarget(t)}
               onClose={() => {
+                impactAbortRef.current?.abort();
                 setSelectedNode(null);
                 setImpact(null);
+                setImpactLoading(false);
+                setImpactError(null);
+                setImpactRequestedTarget(null);
                 setIsolateSelected(false);
               }}
             />
@@ -630,7 +971,7 @@ export function App() {
           )}
         </div>
 
-        {/* Bottom HUD Row: Metrics Pill + Centered Mode Dock + Legend */}
+        {/* Bottom HUD Row */}
         <div className="flex items-end justify-between gap-2">
           {scan ? (
             <div className="hud-glass pointer-events-auto hidden lg:block rounded-xl px-3.5 py-2 text-[11px] text-slate-300 space-y-0.5 shrink-0">
@@ -647,10 +988,12 @@ export function App() {
                 <>
                   <div className="font-semibold text-cyan-300">{scan.repository.name}</div>
                   <div>
-                    {scan.stats.files_total} files • {scan.stats.python_modules} modules • {scan.stats.routes} routes
+                    {scan.stats.files_total} files • {scan.stats.python_modules} modules •{" "}
+                    {scan.stats.routes} routes
                   </div>
                   <div>
-                    {scan.stats.graph_nodes} nodes • {scan.stats.graph_edges} edges • {scan.findings.length} findings
+                    {scan.stats.graph_nodes} nodes • {scan.stats.graph_edges} edges •{" "}
+                    {scan.findings.length} findings
                   </div>
                 </>
               )}
@@ -670,7 +1013,12 @@ export function App() {
             ).map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
-                onClick={() => setMode(id)}
+                onClick={() => {
+                  setMode(id);
+                  if (id === "explorer" && scan && !intelligenceOpen) {
+                    setIntelligenceOpen(true);
+                  }
+                }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition ${
                   mode === id
                     ? "bg-cyan-500/25 text-cyan-100 border border-cyan-400/50"
@@ -697,7 +1045,7 @@ export function App() {
                 <button
                   onClick={handleCollapseToOverview}
                   className="px-2.5 py-1.5 rounded-xl text-xs text-slate-400 hover:text-cyan-200 hover:bg-slate-800/70 flex items-center gap-1 transition"
-                  title="Reset to Level 1 Overview & framing"
+                  title="Reset to Universe Overview & camera framing"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Reset</span>
@@ -722,21 +1070,91 @@ export function App() {
         />
       )}
 
-      {reportText !== null && (
+      {reportOpen && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="hud-glass w-full max-w-3xl rounded-2xl p-5 flex flex-col max-h-[82vh]">
-            <div className="flex justify-between items-center pb-3 border-b border-slate-800">
-              <h2 className="text-base font-semibold text-white">Diagnostic Report (Markdown)</h2>
-              <button
-                onClick={() => setReportText(null)}
-                className="text-slate-400 hover:text-white text-sm"
-              >
-                Close
-              </button>
+          <div className="hud-glass w-full max-w-3xl rounded-2xl p-5 flex flex-col max-h-[82vh] space-y-3">
+            <div className="flex flex-wrap justify-between items-center pb-3 border-b border-slate-800 gap-2">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-cyan-300" />
+                <h2 className="text-base font-semibold text-white">Diagnostic Report</h2>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  onClick={() => handleSwitchReportFormat("markdown")}
+                  disabled={reportLoading}
+                  className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                    reportFormat === "markdown"
+                      ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
+                      : "bg-slate-900 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  Markdown
+                </button>
+                <button
+                  onClick={() => handleSwitchReportFormat("json")}
+                  disabled={reportLoading}
+                  className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                    reportFormat === "json"
+                      ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
+                      : "bg-slate-900 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  JSON
+                </button>
+                <button
+                  onClick={handleCopyReport}
+                  disabled={reportLoading || !(reportFormat === "json" ? reportJson : reportText)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-45 border border-slate-700 text-xs text-slate-200 flex items-center gap-1"
+                >
+                  {reportCopied ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-cyan-300" />
+                  )}
+                  {reportCopied ? "Copied" : "Copy"}
+                </button>
+                <button
+                  onClick={handleDownloadReport}
+                  disabled={reportLoading || !(reportFormat === "json" ? reportJson : reportText)}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 disabled:opacity-45 border border-cyan-400/50 text-xs text-cyan-100 flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download {reportFormat === "json" ? ".json" : ".md"}
+                </button>
+                <button
+                  onClick={() => {
+                    reportAbortRef.current?.abort();
+                    setReportOpen(false);
+                  }}
+                  className="text-slate-400 hover:text-white p-1"
+                  aria-label="Close report dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <pre className="flex-1 overflow-y-auto hud-scroll text-xs text-slate-200 whitespace-pre-wrap mt-3 bg-slate-950/70 p-4 rounded-xl border border-slate-800">
-              {reportText}
-            </pre>
+
+            {reportLoading ? (
+              <div className="py-10 text-center space-y-2 text-xs text-slate-300">
+                <div className="w-6 h-6 mx-auto rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+                <div>Generating {reportFormat.toUpperCase()} diagnostic report...</div>
+              </div>
+            ) : reportError ? (
+              <div className="p-4 rounded-xl bg-red-950/50 border border-red-500/40 text-red-200 text-xs space-y-2">
+                <div className="font-semibold">Report generation failed</div>
+                <div>{reportError}</div>
+                <button
+                  onClick={() => void fetchReport(reportFormat)}
+                  className="px-3 py-1 rounded-lg bg-red-500/25 hover:bg-red-500/40 text-red-100 font-medium"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <pre className="flex-1 overflow-y-auto hud-scroll text-xs text-slate-200 whitespace-pre-wrap bg-slate-950/70 p-4 rounded-xl border border-slate-800">
+                {reportFormat === "json" ? reportJson : reportText}
+              </pre>
+            )}
           </div>
         </div>
       )}
