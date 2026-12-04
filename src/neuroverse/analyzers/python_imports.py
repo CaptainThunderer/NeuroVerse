@@ -58,6 +58,10 @@ class _ModuleDraft:
     raw_imports: list[_RawImport] = field(default_factory=list)
     symbols: list[SymbolInfo] = field(default_factory=list)
     exports: list[str] = field(default_factory=list)
+    used_names: list[str] = field(default_factory=list)
+    imported_bindings: list[str] = field(default_factory=list)
+    line_count: int | None = None
+    has_dynamic_dispatch: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,24 +185,165 @@ def _collect_exports(tree: ast.Module) -> list[str]:
     return exports
 
 
+def _decorator_name(dec: ast.AST) -> str | None:
+    target = dec.func if isinstance(dec, ast.Call) else dec
+    return _expr_name(target)
+
+
+def _compute_python_complexity(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int, int]:
+    """Return ``(cyclomatic_complexity, max_nesting_depth, line_count)`` for a function AST."""
+    cyclomatic = 1
+    max_depth = 0
+    try_star = getattr(ast, "TryStar", None)
+    match_node = getattr(ast, "Match", None)
+    match_case = getattr(ast, "match_case", None)
+
+    def walk_block(stmts: list[ast.stmt], depth: int, *, is_elif: bool = False) -> None:
+        nonlocal cyclomatic, max_depth
+        eff_depth = depth
+        if not is_elif:
+            max_depth = max(max_depth, eff_depth)
+        for stmt in stmts:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            walk_exprs(stmt)
+            if isinstance(stmt, ast.If):
+                cyclomatic += 1
+                next_depth = depth if is_elif else depth + 1
+                max_depth = max(max_depth, next_depth)
+                walk_block(stmt.body, next_depth)
+                if len(stmt.orelse) == 1 and isinstance(stmt.orelse[0], ast.If):
+                    walk_block(stmt.orelse, next_depth, is_elif=True)
+                elif stmt.orelse:
+                    walk_block(stmt.orelse, next_depth)
+            elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+                cyclomatic += 1
+                max_depth = max(max_depth, depth + 1)
+                walk_block(stmt.body, depth + 1)
+                walk_block(stmt.orelse, depth + 1)
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                max_depth = max(max_depth, depth + 1)
+                walk_block(stmt.body, depth + 1)
+            elif isinstance(stmt, ast.Try) or (try_star is not None and isinstance(stmt, try_star)):
+                max_depth = max(max_depth, depth + 1)
+                walk_block(stmt.body, depth + 1)
+                for h in stmt.handlers:
+                    cyclomatic += 1
+                    walk_block(h.body, depth + 1)
+                walk_block(stmt.orelse, depth + 1)
+                walk_block(stmt.finalbody, depth + 1)
+            elif match_node is not None and isinstance(stmt, match_node):
+                max_depth = max(max_depth, depth + 1)
+                for case in getattr(stmt, "cases", ()):
+                    if match_case is None or isinstance(case, match_case):
+                        cyclomatic += 1
+                        if getattr(case, "guard", None) is not None:
+                            cyclomatic += 1
+                        walk_block(case.body, depth + 1)
+
+    def walk_exprs(root_node: ast.AST) -> None:
+        nonlocal cyclomatic
+        stack: list[ast.AST] = list(ast.iter_child_nodes(root_node))
+        while stack:
+            sub = stack.pop()
+            if isinstance(sub, (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(sub, ast.IfExp):
+                cyclomatic += 1
+            elif isinstance(sub, ast.BoolOp):
+                cyclomatic += max(0, len(sub.values) - 1)
+            elif isinstance(sub, ast.comprehension):
+                cyclomatic += len(sub.ifs)
+            stack.extend(ast.iter_child_nodes(sub))
+
+    walk_block(fn.body, 0)
+    end_ln = getattr(fn, "end_lineno", None)
+    line_count = max(1, (end_ln - fn.lineno + 1) if end_ln and end_ln >= fn.lineno else 1)
+    return cyclomatic, max_depth, line_count
+
+
+def _collect_used_names(tree: ast.Module, exports: list[str]) -> tuple[list[str], bool]:
+    used: set[str] = set(exports)
+    has_dynamic = False
+
+    def scan_annotation_str(text: str) -> None:
+        try:
+            sub = ast.parse(text, mode="eval")
+        except SyntaxError:
+            return
+        for node in ast.walk(sub):
+            if isinstance(node, ast.Name):
+                used.add(node.id)
+
+    def visit(node: ast.AST) -> None:
+        nonlocal has_dynamic
+        if isinstance(node, ast.Import):
+            return
+        if isinstance(node, ast.ImportFrom):
+            if any(a.name == "*" for a in node.names):
+                has_dynamic = True
+            return
+        if isinstance(node, ast.Name):
+            used.add(node.id)
+        elif isinstance(node, ast.Call):
+            callee = _expr_name(node.func)
+            if callee in (
+                "globals",
+                "locals",
+                "getattr",
+                "setattr",
+                "eval",
+                "exec",
+                "importlib.import_module",
+                "import_module",
+                "__import__",
+            ):
+                has_dynamic = True
+        elif (
+            isinstance(node, (ast.AnnAssign, ast.arg))
+            and isinstance(node.annotation, ast.Constant)
+            and isinstance(node.annotation.value, str)
+        ):
+            scan_annotation_str(node.annotation.value)
+        elif (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and isinstance(node.returns, ast.Constant)
+            and isinstance(node.returns.value, str)
+        ):
+            scan_annotation_str(node.returns.value)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return sorted(used), has_dynamic
+
+
 def _collect_symbols(tree: ast.Module) -> list[SymbolInfo]:
     """Extract top-level classes, functions, and class methods from an AST module."""
     symbols: list[SymbolInfo] = []
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             bases = [b for b in (_expr_name(base) for base in node.bases) if b]
+            cls_decs = [d for d in (_decorator_name(dec) for dec in node.decorator_list) if d]
+            end_ln = getattr(node, "end_lineno", None)
             symbols.append(
                 SymbolInfo(
                     name=node.name,
                     kind=SymbolKind.CLASS,
                     line=node.lineno,
-                    end_line=getattr(node, "end_lineno", None),
+                    end_line=end_ln,
+                    line_count=(end_ln - node.lineno + 1)
+                    if end_ln and end_ln >= node.lineno
+                    else None,
                     bases=bases,
+                    decorators=cls_decs,
                 )
             )
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     params, calls, refs = _func_details(item)
+                    cc, depth, lcnt = _compute_python_complexity(item)
+                    m_decs = [d for d in (_decorator_name(dec) for dec in item.decorator_list) if d]
                     symbols.append(
                         SymbolInfo(
                             name=item.name,
@@ -209,10 +354,16 @@ def _collect_symbols(tree: ast.Module) -> list[SymbolInfo]:
                             parameters=params,
                             calls=calls,
                             references=refs,
+                            decorators=m_decs,
+                            cyclomatic_complexity=cc,
+                            nesting_depth=depth,
+                            line_count=lcnt,
                         )
                     )
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             params, calls, refs = _func_details(node)
+            cc, depth, lcnt = _compute_python_complexity(node)
+            f_decs = [d for d in (_decorator_name(dec) for dec in node.decorator_list) if d]
             symbols.append(
                 SymbolInfo(
                     name=node.name,
@@ -222,6 +373,10 @@ def _collect_symbols(tree: ast.Module) -> list[SymbolInfo]:
                     parameters=params,
                     calls=calls,
                     references=refs,
+                    decorators=f_decs,
+                    cyclomatic_complexity=cc,
+                    nesting_depth=depth,
+                    line_count=lcnt,
                 )
             )
     return symbols
@@ -434,6 +589,20 @@ class PythonImportAnalyzer(Analyzer):
             draft.raw_imports = _collect_imports(tree)
             draft.symbols = _collect_symbols(tree)
             draft.exports = _collect_exports(tree)
+            draft.used_names, draft.has_dynamic_dispatch = _collect_used_names(tree, draft.exports)
+            draft.line_count = max(1, len(source.splitlines())) if source else 1
+            bindings: list[str] = []
+            for raw in draft.raw_imports:
+                if raw.name == "*":
+                    continue
+                bound = raw.alias or (
+                    raw.name
+                    if raw.kind is ImportKind.FROM and raw.name
+                    else raw.module.split(".", 1)[0]
+                )
+                if bound:
+                    bindings.append(bound)
+            draft.imported_bindings = sorted(set(bindings))
             if PurePosixPath(file.path).name == "__main__.py":
                 draft.entry_reason = "module is named __main__.py"
             elif _has_main_guard(tree):
@@ -453,9 +622,13 @@ class PythonImportAnalyzer(Analyzer):
                     entry_point_reason=draft.entry_reason,
                     parse_status=draft.parse_status,
                     parse_error=draft.parse_error,
+                    line_count=draft.line_count,
                     imports=imports,
                     symbols=draft.symbols,
                     exports=draft.exports,
+                    used_names=draft.used_names,
+                    imported_bindings=draft.imported_bindings,
+                    has_dynamic_dispatch=draft.has_dynamic_dispatch,
                 )
             )
         result.modules.sort(key=lambda m: m.path)

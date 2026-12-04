@@ -12,10 +12,12 @@ import {
   Play,
   RotateCcw,
   Search,
+  Sparkles,
 } from "lucide-react";
 import { NeuroverseClient, resolveConnection } from "./api/client";
 import { AggregateEdgeInspector } from "./components/AggregateEdgeInspector";
 import { InspectorPanel } from "./components/InspectorPanel";
+import { IntelligenceDrawer, type IntelligenceTab } from "./components/IntelligenceDrawer";
 import { LegendPanel } from "./components/LegendPanel";
 import { SourceViewerPanel } from "./components/SourceViewerPanel";
 import { TestRunnerModal } from "./components/TestRunnerModal";
@@ -61,6 +63,9 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState("");
 
   const [showTests, setShowTests] = useState(false);
+  const [intelligenceOpen, setIntelligenceOpen] = useState(false);
+  const [intelligenceTab, setIntelligenceTab] = useState<IntelligenceTab>("call_chains");
+  const [extraHighlightIds, setExtraHighlightIds] = useState<string[]>([]);
   const [watching, setWatching] = useState(false);
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
   const [reportText, setReportText] = useState<string | null>(null);
@@ -110,6 +115,7 @@ export function App() {
       setSearchQuery("");
       setIsolateSelected(false);
       setImpact(null);
+      setExtraHighlightIds([]);
       const hist = await client.history();
       setSnapshots(hist.snapshots);
     } catch (err) {
@@ -181,8 +187,8 @@ export function App() {
   };
 
   const impactNodeIds = useMemo(
-    () => new Set(impact?.affected_node_ids || []),
-    [impact]
+    () => new Set([...(impact?.affected_node_ids || []), ...extraHighlightIds]),
+    [impact, extraHighlightIds]
   );
 
   const selectedModule = useMemo(() => {
@@ -289,6 +295,7 @@ export function App() {
     setSearchQuery("");
     setIsolateSelected(false);
     setImpact(null);
+    setExtraHighlightIds([]);
     setResetCameraSignal((n) => n + 1);
   };
 
@@ -393,6 +400,19 @@ export function App() {
                   className="bg-transparent text-xs text-slate-100 w-24 md:w-32 lg:w-40 focus:outline-none"
                 />
               </div>
+
+              <button
+                onClick={() => setIntelligenceOpen((o) => !o)}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-1 shrink-0 transition ${
+                  intelligenceOpen
+                    ? "bg-cyan-500/25 border-cyan-400/60 text-cyan-100"
+                    : "bg-slate-900/85 hover:bg-slate-800 border-slate-700 text-slate-200"
+                }`}
+                title="Open M14 Static Analysis & Code Intelligence"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                Intelligence
+              </button>
 
               <button
                 onClick={() => setShowTests(true)}
@@ -525,17 +545,39 @@ export function App() {
               </div>
             )}
 
-            {scan && client && sourceTarget && (
-              <SourceViewerPanel
-                client={client}
-                target={sourceTarget}
-                expanded={sourceExpanded}
-                onToggleExpand={() => setSourceExpanded((e) => !e)}
-                onClose={() => {
-                  setSourceTarget(null);
-                  setSourceExpanded(false);
-                }}
-              />
+            {scan && client && (intelligenceOpen || sourceTarget) && (
+              <div className="flex flex-col lg:flex-row gap-3 items-stretch max-h-full min-h-0 flex-1 overflow-hidden">
+                {intelligenceOpen && (
+                  <IntelligenceDrawer
+                    client={client}
+                    scan={scan}
+                    activeTab={intelligenceTab}
+                    onChangeTab={setIntelligenceTab}
+                    selectedNode={selectedNode}
+                    impact={impact}
+                    onAnalyzeImpact={handleAnalyzeImpact}
+                    onSelectNodeById={handleSelectNodeById}
+                    onOpenSource={(t) => setSourceTarget(t)}
+                    onHighlightNodes={(ids) => setExtraHighlightIds(ids)}
+                    onClose={() => {
+                      setIntelligenceOpen(false);
+                      setExtraHighlightIds([]);
+                    }}
+                  />
+                )}
+                {sourceTarget && (
+                  <SourceViewerPanel
+                    client={client}
+                    target={sourceTarget}
+                    expanded={sourceExpanded}
+                    onToggleExpand={() => setSourceExpanded((e) => !e)}
+                    onClose={() => {
+                      setSourceTarget(null);
+                      setSourceExpanded(false);
+                    }}
+                  />
+                )}
+              </div>
             )}
           </div>
 
@@ -555,6 +597,11 @@ export function App() {
               onDrillInto={handleDrillInto}
               onToggleCollapseDir={() => toggleExpand(selectedNode.id)}
               onAnalyzeImpact={handleAnalyzeImpact}
+              onTraceCallChain={(nid) => {
+                handleSelectNodeById(nid);
+                setIntelligenceTab("call_chains");
+                setIntelligenceOpen(true);
+              }}
               onSelectNodeById={handleSelectNodeById}
               onOpenSource={(t) => setSourceTarget(t)}
               onClose={() => {

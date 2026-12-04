@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import Field
 
 from neuroverse.models.common import NeuroModel
+from neuroverse.models.intelligence import BoundaryRule
 
 DEFAULT_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
 
@@ -28,3 +29,11 @@ class ScanConfig(NeuroModel):
         default=False,
         description="Allow scanning the home directory or one of its parents.",
     )
+    cyclomatic_warning_threshold: int = Field(default=10, ge=1)
+    function_length_warning_threshold: int = Field(default=50, ge=1)
+    nesting_warning_threshold: int = Field(default=4, ge=1)
+    parameter_warning_threshold: int = Field(default=5, ge=1)
+    class_methods_warning_threshold: int = Field(default=12, ge=1)
+    module_size_warning_threshold: int = Field(default=400, ge=1)
+    layer_order: list[str] = Field(default_factory=list)
+    boundary_rules: list[BoundaryRule] = Field(default_factory=list)

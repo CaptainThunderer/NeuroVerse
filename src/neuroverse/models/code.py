@@ -78,6 +78,12 @@ class SymbolInfo(NeuroModel):
     references: list[str] = Field(
         default_factory=list, description="Statically observed class/symbol references."
     )
+    decorators: list[str] = Field(
+        default_factory=list, description="Statically observed decorator expressions."
+    )
+    cyclomatic_complexity: int | None = Field(default=None, ge=1)
+    nesting_depth: int | None = Field(default=None, ge=0)
+    line_count: int | None = Field(default=None, ge=1)
 
 
 class ModuleInfo(NeuroModel):
@@ -94,6 +100,16 @@ class ModuleInfo(NeuroModel):
     entry_point_reason: str | None = None
     parse_status: ParseStatus
     parse_error: str | None = None
+    line_count: int | None = Field(default=None, ge=1)
     imports: list[ImportInfo] = Field(default_factory=list)
     symbols: list[SymbolInfo] = Field(default_factory=list)
     exports: list[str] = Field(default_factory=list)
+    used_names: list[str] = Field(
+        default_factory=list,
+        description="Identifier names referenced outside import declarations.",
+    )
+    imported_bindings: list[str] = Field(
+        default_factory=list,
+        description="Local identifier bindings introduced by import declarations.",
+    )
+    has_dynamic_dispatch: bool = False

@@ -6,11 +6,12 @@ import os
 from pathlib import Path
 
 from neuroverse.config import ScanConfig
+from neuroverse.intelligence.call_chains import analyze_call_chain
 from neuroverse.intelligence.impact import analyze_impact
 from neuroverse.models.findings import Finding
 from neuroverse.models.graph import ArchitectureGraph
 from neuroverse.models.health import HealthSummary
-from neuroverse.models.intelligence import ImpactReport
+from neuroverse.models.intelligence import CallChainReport, ImpactReport
 from neuroverse.models.result import ScanResult
 from neuroverse.models.routes import ApiIntelligence
 from neuroverse.models.testing import TestFramework, TestRunResult
@@ -66,6 +67,14 @@ class Neuroverse:
     def impact(self, target: str) -> ImpactReport:
         """Analyze what modules, routes, features, and tests are affected by changing ``target``."""
         return analyze_impact(self._ensure_scan(), target)
+
+    def call_chain(
+        self, target: str, *, direction: str = "both", max_depth: int = 5
+    ) -> CallChainReport:
+        """Trace multi-level callers and callees for ``target``."""
+        return analyze_call_chain(
+            self._ensure_scan(), target, direction=direction, max_depth=max_depth
+        )
 
     def run_tests(
         self,

@@ -22,6 +22,7 @@ from neuroverse.config import ScanConfig
 from neuroverse.errors import AuthorizationError, NeuroverseError
 from neuroverse.graph.builder import build_graph
 from neuroverse.health.summary import compute_health
+from neuroverse.intelligence.call_chains import analyze_call_chain
 from neuroverse.intelligence.impact import analyze_impact
 from neuroverse.models.result import ScanResult
 from neuroverse.models.testing import TestFramework, TestIntelligence
@@ -52,6 +53,13 @@ class ImpactRequest(BaseModel):
     target: str
 
 
+class CallChainRequest(BaseModel):
+    target: str
+    direction: str = "both"
+    max_depth: int = 5
+    include_unresolved: bool = True
+
+
 class TestRunRequest(BaseModel):
     authorized: bool = False
     framework: TestFramework = TestFramework.PYTEST
@@ -69,9 +77,16 @@ class ServerState:
         self.session_token = session_token
         self.repo_path: Path | None = resolve_root(initial_repo) if initial_repo else None
         self.latest_result: ScanResult | None = None
+        self.impact_cache: dict[str, dict[str, Any]] = {}
+        self.call_chain_cache: dict[tuple[str, str, int, bool], dict[str, Any]] = {}
         self.watcher: RepositoryWatcher | None = None
         self.ws_clients: set[WebSocket] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
+
+    def set_scan_result(self, result: ScanResult) -> None:
+        self.latest_result = result
+        self.impact_cache.clear()
+        self.call_chain_cache.clear()
 
     def store(self) -> HistoryStore | None:
         if self.repo_path is None:
@@ -161,7 +176,7 @@ def create_app(
         except NeuroverseError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        state.latest_result = result
+        state.set_scan_result(result)
         store = state.store()
         snap_id = store.save_snapshot(result) if store else None
         await state.broadcast(
@@ -210,8 +225,124 @@ def create_app(
             raise HTTPException(
                 status_code=404, detail="Run a scan before requesting impact analysis."
             )
-        report = analyze_impact(state.latest_result, req.target)
-        return report.model_dump(mode="json")
+        cached = state.impact_cache.get(req.target)
+        if cached is not None:
+            return cached
+        report = analyze_impact(state.latest_result, req.target).model_dump(mode="json")
+        if len(state.impact_cache) >= 256:
+            state.impact_cache.clear()
+        state.impact_cache[req.target] = report
+        return report
+
+    @app.post("/api/intelligence/call-chain", dependencies=[Depends(require_token)])
+    async def api_call_chain(req: CallChainRequest) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="Run a scan before tracing call chains.")
+        if req.direction not in ("callers", "callees", "both"):
+            raise HTTPException(
+                status_code=400, detail="direction must be 'callers', 'callees', or 'both'."
+            )
+        depth = max(1, min(12, req.max_depth))
+        key = (req.target, req.direction, depth, req.include_unresolved)
+        cached = state.call_chain_cache.get(key)
+        if cached is not None:
+            return cached
+        report = analyze_call_chain(
+            state.latest_result,
+            req.target,
+            direction=req.direction,
+            max_depth=depth,
+            include_unresolved=req.include_unresolved,
+        ).model_dump(mode="json")
+        if len(state.call_chain_cache) >= 256:
+            state.call_chain_cache.clear()
+        state.call_chain_cache[key] = report
+        return report
+
+    @app.get("/api/intelligence/static-analysis", dependencies=[Depends(require_token)])
+    async def api_static_analysis(limit: int = Query(default=200, ge=1, le=2000)) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before reading static analysis."
+            )
+        sa = state.latest_result.static_analysis
+        return {
+            "summary_counts": sa.summary_counts,
+            "entry_point_callers": sa.entry_point_callers[:limit],
+            "circular_dependencies": [
+                c.model_dump(mode="json")
+                for c in state.latest_result.architecture.circular_dependencies[:limit]
+            ],
+            "sccs": [s.model_dump(mode="json") for s in sa.sccs[:limit]],
+            "dead_code": [d.model_dump(mode="json") for d in sa.dead_code[:limit]],
+            "complexity_metrics": [
+                c.model_dump(mode="json") for c in sa.complexity_metrics[:limit]
+            ],
+            "hotspots": [h.model_dump(mode="json") for h in sa.hotspots[:limit]],
+            "boundary_violations": [
+                b.model_dump(mode="json") for b in sa.boundary_violations[:limit]
+            ],
+        }
+
+    @app.get("/api/intelligence/dead-code", dependencies=[Depends(require_token)])
+    async def api_dead_code(
+        confidence: str | None = Query(default=None),
+        kind: str | None = Query(default=None),
+        limit: int = Query(default=250, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="Run a scan before querying dead code.")
+        items = state.latest_result.static_analysis.dead_code
+        if confidence:
+            items = [i for i in items if i.confidence.value == confidence]
+        if kind:
+            items = [i for i in items if i.kind.value == kind]
+        return {"total": len(items), "items": [i.model_dump(mode="json") for i in items[:limit]]}
+
+    @app.get("/api/intelligence/cycles", dependencies=[Depends(require_token)])
+    async def api_cycles(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="Run a scan before querying cycles.")
+        cycles = state.latest_result.architecture.circular_dependencies
+        sccs = state.latest_result.static_analysis.sccs
+        return {
+            "cycles": [c.model_dump(mode="json") for c in cycles[:limit]],
+            "sccs": [s.model_dump(mode="json") for s in sccs[:limit]],
+        }
+
+    @app.get("/api/intelligence/complexity", dependencies=[Depends(require_token)])
+    async def api_complexity(
+        only_warnings: bool = Query(default=False),
+        kind: str | None = Query(default=None),
+        limit: int = Query(default=250, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="Run a scan before querying complexity.")
+        items = state.latest_result.static_analysis.complexity_metrics
+        if only_warnings:
+            items = [i for i in items if i.exceeded_thresholds]
+        if kind:
+            items = [i for i in items if i.kind == kind]
+        return {"total": len(items), "items": [i.model_dump(mode="json") for i in items[:limit]]}
+
+    @app.get("/api/intelligence/hotspots", dependencies=[Depends(require_token)])
+    async def api_hotspots(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="Run a scan before querying hotspots.")
+        items = state.latest_result.static_analysis.hotspots
+        return {"total": len(items), "items": [i.model_dump(mode="json") for i in items[:limit]]}
+
+    @app.get("/api/intelligence/boundaries", dependencies=[Depends(require_token)])
+    async def api_boundaries(
+        kind: str | None = Query(default=None),
+        limit: int = Query(default=200, ge=1, le=1000),
+    ) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(status_code=404, detail="Run a scan before querying boundaries.")
+        items = state.latest_result.static_analysis.boundary_violations
+        if kind:
+            items = [i for i in items if i.kind.value == kind]
+        return {"total": len(items), "items": [i.model_dump(mode="json") for i in items[:limit]]}
 
     @app.post("/api/tests/run", dependencies=[Depends(require_token)])
     async def api_tests_run(req: TestRunRequest) -> dict[str, Any]:
@@ -275,20 +406,22 @@ def create_app(
                 regressions=regressions,
                 baseline_run_id=baseline.run_id if baseline else run_result.run_id,
             )
-            state.latest_result = state.latest_result.model_copy(
-                update={
-                    "tests": new_tests,
-                    "findings": combined_findings,
-                    "graph": new_graph,
-                    "health": new_health,
-                    "stats": state.latest_result.stats.model_copy(
-                        update={
-                            "findings": len(combined_findings),
-                            "graph_nodes": len(new_graph.nodes),
-                            "graph_edges": len(new_graph.edges),
-                        }
-                    ),
-                }
+            state.set_scan_result(
+                state.latest_result.model_copy(
+                    update={
+                        "tests": new_tests,
+                        "findings": combined_findings,
+                        "graph": new_graph,
+                        "health": new_health,
+                        "stats": state.latest_result.stats.model_copy(
+                            update={
+                                "findings": len(combined_findings),
+                                "graph_nodes": len(new_graph.nodes),
+                                "graph_edges": len(new_graph.edges),
+                            }
+                        ),
+                    }
+                )
             )
 
         await state.broadcast(

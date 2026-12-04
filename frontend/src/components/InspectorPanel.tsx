@@ -35,6 +35,7 @@ interface InspectorPanelProps {
   onDrillInto: (node: GraphNode) => void;
   onToggleCollapseDir: (dirPath: string) => void;
   onAnalyzeImpact: (nodeId: string) => void;
+  onTraceCallChain?: (nodeId: string) => void;
   onSelectNodeById: (nodeId: string) => void;
   onOpenSource: (target: SourceTarget) => void;
   onClose: () => void;
@@ -69,6 +70,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onDrillInto,
   onToggleCollapseDir,
   onAnalyzeImpact,
+  onTraceCallChain,
   onSelectNodeById,
   onOpenSource,
   onClose,
@@ -278,6 +280,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <GitBranch className="w-3.5 h-3.5" />
           Impact
         </button>
+        {onTraceCallChain && ["function", "method", "route", "file", "module"].includes(node.kind) && (
+          <button
+            onClick={() => onTraceCallChain(node.id)}
+            className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/35 border border-purple-400/40 text-purple-200 text-xs font-medium transition"
+            title="Open multi-level M14 Call Chain Explorer"
+          >
+            <Code2 className="w-3.5 h-3.5" />
+            Call Chain
+          </button>
+        )}
         <button
           onClick={onToggleIsolate}
           className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium transition ${
@@ -358,18 +370,63 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     Impact Summary
                   </div>
                   <p className="text-slate-200">{impact.summary}</p>
-                  <div className="flex gap-2 text-[10px]">
+                  <div className="flex flex-wrap gap-2 text-[10px]">
                     <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
                       Confirmed edges: {impact.confirmed_count ?? 0}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
                       Heuristic edges: {impact.heuristic_count ?? 0}
                     </span>
+                    {impact.hotspot && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-200">
+                        Hotspot: {impact.hotspot.score}/100 (#{impact.hotspot.rank})
+                      </span>
+                    )}
                   </div>
                   <p className="text-[10px] text-slate-400">
                     Static impact analysis cannot capture all dynamic runtime dispatch or reflection.
                   </p>
                 </div>
+
+                {(impact.circular_dependencies || []).length > 0 && (
+                  <section className="p-2 rounded-lg bg-amber-950/30 border border-amber-500/35 space-y-1">
+                    <h4 className="text-[11px] font-semibold text-amber-300 uppercase tracking-wider">
+                      Circular Dependency Involvement ({impact.circular_dependencies!.length})
+                    </h4>
+                    {impact.circular_dependencies!.slice(0, 5).map((cyc, idx) => (
+                      <div key={idx} className="text-[10px] font-mono text-amber-100 truncate">
+                        {cyc.join(" → ")}
+                      </div>
+                    ))}
+                  </section>
+                )}
+
+                {(impact.complexity_metrics || []).length > 0 && (
+                  <section className="space-y-1">
+                    <h4 className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider">
+                      Complexity Metrics ({impact.complexity_metrics!.length})
+                    </h4>
+                    {impact.complexity_metrics!.slice(0, 5).map((cm) => (
+                      <button
+                        key={cm.id}
+                        onClick={() =>
+                          onOpenSource({
+                            path: cm.path,
+                            startLine: cm.line,
+                            endLine: cm.end_line ?? cm.line,
+                            symbolName: cm.name,
+                          })
+                        }
+                        className="w-full text-left px-2 py-1 rounded bg-slate-900/65 hover:bg-slate-800 border border-slate-800 flex justify-between text-[11px]"
+                      >
+                        <span className="text-slate-200 truncate">
+                          {cm.name}: {cm.explanation}
+                        </span>
+                        <span className="text-cyan-300 ml-2 shrink-0">L{cm.line}</span>
+                      </button>
+                    ))}
+                  </section>
+                )}
 
                 {[
                   { label: "Direct Dependents", items: impact.direct_dependents },

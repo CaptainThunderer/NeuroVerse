@@ -3,9 +3,19 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/);
 versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_version`.
 
-## [0.2.0] - Unreleased (milestone M2)
+## [0.2.0] - Unreleased (milestones M2–M14)
 
-### Added
+### Added (M14 — Advanced Static Analysis & Code Intelligence)
+- **M14.1 Call Chain Exploration**: Multi-level caller/callee tracing (`call_chains.py`), route-to-handler resolution, recursive cycle detection, and unresolved call separation (`POST /api/intelligence/call-chain`, `Neuroverse.call_chain()`).
+- **M14.2 Conservative Dead-Code Detection**: Unused imports, functions, classes, methods, exports, and modules (`dead_code.py`) with `confirmed` / `likely` / `uncertain` confidence and framework/entry-point/test/decorator protections.
+- **M14.3 Cycles & SCCs**: Elementary cycles with import line/statement evidence and Tarjan Strongly Connected Components across Python and JS/TS.
+- **M14.4 Deterministic Complexity Metrics**: Python AST & JS/TS Tree-sitter cyclomatic complexity, logical nesting depth, LOC, parameter count, class method count, and configurable thresholds (`ScanConfig`), omitting unsupported metrics (`None`) rather than reporting zeros.
+- **M14.5 Code Hotspots**: Deterministic `0–100` structural coupling/complexity ranking (`hotspots.py`) with itemized indicator breakdowns.
+- **M14.6 Architecture Boundary Analysis**: Configurable `BoundaryRule` & `layer_order` rules, cross-subsystem private import checks, subsystem SCCs, high coupling, and excessive responsibility findings (`boundaries.py`).
+- **M14.7 Change Impact Simulation**: Extended `ImpactReport` with circular dependency involvement, related complexity metrics, and target hotspot score.
+- **M14.8 Frontend Integration**: 7-tab `IntelligenceDrawer` synchronized with the 3D holographic universe and M13 `SourceViewerPanel`, plus interactive SVG call-chain visualization.
+
+### Added (M2–M13)
 - Route discovery: Flask (`route`, verb decorators, blueprints, `register_blueprint`), FastAPI
   (`APIRouter`, `include_router`, nested routers, `api_route`), Django (`urlpatterns`, `include`, `re_path`).
 - Frontend API discovery (`fetch`, `axios`, `axios.create`, `axios.defaults.baseURL`, constants,

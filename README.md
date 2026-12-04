@@ -4,18 +4,19 @@
 
 NEUROVERSE is a lightweight **Python library for software repository structure analysis, code relationship discovery, and interactive 3D architecture visualization**.
 
-It scans software repositories **read-only**, discovers languages, frameworks, Python classes/functions, internal & external dependencies, circular imports, backend routes (Flask, FastAPI, Django), frontend API calls (JS/TS `fetch`/`axios`), feature clusters, and change-impact relationships, and renders the resulting evidence-backed graph as an interactive **3D Software Universe**.
+It scans software repositories **read-only**, discovers languages, frameworks, Python and JS/TS classes/functions, internal & external dependencies, circular imports & SCCs, multi-level call chains, conservative dead-code candidates, deterministic complexity & hotspot scores, architecture boundaries, backend routes (Flask, FastAPI, Django), frontend API calls (JS/TS `fetch`/`axios`), feature clusters, and change-impact relationships, and renders the resulting evidence-backed graph as an interactive **3D Software Universe**.
 
 ## Architecture
 
 ```
 Repository
   → Scanner (safe traversal, .gitignore, hashing, language & framework detection)
-  → Language Parsers & Symbol Extraction (Python AST, Tree-sitter JS/TS)
-  → Import & Dependency Analysis (internal modules, declared vs installed, cycles)
+  → Language Parsers & Symbol Extraction (Python AST, Tree-sitter JS/TS, Complexity)
+  → Import & Dependency Analysis (internal modules, declared vs installed, cycles & SCCs)
   → Route / API Analysis (Flask/FastAPI/Django + JS/TS matching)
+  → Static Intelligence (Call Chains, Dead Code, Hotspots, Architecture Boundaries, Impact)
   → Relationship Engine & Graph Builder (evidence-backed nodes & edges)
-  → 3D Visualization (React + TypeScript + Three.js / React Three Fiber)
+  → 3D Visualization (React + TypeScript + Three.js + M13 Source Viewer + M14 Intelligence)
 ```
 
 - **Core Python Library** (`src/neuroverse/`): Zero AI dependencies, zero network requirements, works standalone.
@@ -81,7 +82,8 @@ project = Neuroverse(".")
 scan = project.scan()
 diagnostics = project.diagnose()
 impact = project.impact("src/neuroverse/project.py")
-print(scan.health.status, len(diagnostics), impact.summary)
+chain = project.call_chain("Neuroverse.scan")
+print(scan.health.status, len(diagnostics), len(scan.static_analysis.hotspots), impact.summary)
 ```
 
 ## Safety Guarantees

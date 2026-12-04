@@ -146,6 +146,170 @@ export interface TestIntelligence {
   }[];
 }
 
+export interface CycleEdge {
+  source: string;
+  target: string;
+  line?: number | null;
+  statement: string;
+  resolution_status: string;
+  confidence: "high" | "medium" | "low";
+}
+
+export interface CircularDependency {
+  cycle: string[];
+  node_ids: string[];
+  edges?: CycleEdge[];
+  all_confirmed?: boolean;
+}
+
+export interface StronglyConnectedComponent {
+  id: string;
+  modules: string[];
+  node_ids: string[];
+  edge_count: number;
+  edges: CycleEdge[];
+  all_confirmed: boolean;
+}
+
+export interface CallChainNode {
+  id: string;
+  label: string;
+  kind: string;
+  path?: string | null;
+  line?: number | null;
+  end_line?: number | null;
+  depth: number;
+  is_recursive: boolean;
+  is_entry_point: boolean;
+}
+
+export interface CallChainEdge {
+  source_id: string;
+  target_id: string;
+  source_label: string;
+  target_label: string;
+  path?: string | null;
+  line?: number | null;
+  end_line?: number | null;
+  resolution_status: "confirmed" | "heuristic" | "unresolved" | string;
+  confidence: "high" | "medium" | "low";
+  is_recursive: boolean;
+}
+
+export interface CallChainPath {
+  steps: string[];
+  labels: string[];
+  has_cycle: boolean;
+  has_unresolved: boolean;
+}
+
+export interface CallChainReport {
+  target: string;
+  target_label: string;
+  direction: "callers" | "callees" | "both" | string;
+  max_depth: number;
+  nodes: CallChainNode[];
+  edges: CallChainEdge[];
+  downstream_paths: CallChainPath[];
+  upstream_paths: CallChainPath[];
+  recursive_cycles: string[][];
+  unresolved_calls: CallChainEdge[];
+  confirmed_edge_count: number;
+  heuristic_edge_count: number;
+  unresolved_count: number;
+}
+
+export interface DeadCodeFinding {
+  id: string;
+  kind:
+    | "unused-import"
+    | "unused-function"
+    | "unused-class"
+    | "unused-method"
+    | "unused-module"
+    | "unused-export"
+    | string;
+  symbol_name: string;
+  node_id?: string | null;
+  path: string;
+  line: number;
+  end_line?: number | null;
+  confidence: "confirmed" | "likely" | "uncertain";
+  severity: "info" | "warning" | "error";
+  reason: string;
+  evidence: Evidence[];
+}
+
+export interface ComplexityMetric {
+  id: string;
+  target_id: string;
+  name: string;
+  kind: string;
+  language: string;
+  path: string;
+  line: number;
+  end_line?: number | null;
+  cyclomatic_complexity?: number | null;
+  line_count?: number | null;
+  nesting_depth?: number | null;
+  parameter_count?: number | null;
+  method_count?: number | null;
+  structural_complexity?: number | null;
+  exceeded_thresholds: string[];
+  severity: "info" | "warning" | "error";
+  explanation: string;
+}
+
+export interface HotspotBreakdown {
+  incoming_dependencies: number;
+  outgoing_dependencies: number;
+  call_relationships: number;
+  max_cyclomatic?: number | null;
+  structural_complexity?: number | null;
+  cycle_participations: number;
+  symbol_count: number;
+  unresolved_relationships: number;
+}
+
+export interface HotspotEntry {
+  id: string;
+  node_id: string;
+  name: string;
+  kind: string;
+  path: string;
+  line: number;
+  score: number;
+  rank: number;
+  severity: "info" | "warning" | "error";
+  indicators: HotspotBreakdown;
+  explanations: string[];
+}
+
+export interface BoundaryViolation {
+  id: string;
+  kind: string;
+  title: string;
+  message: string;
+  source_subsystem?: string | null;
+  target_subsystem?: string | null;
+  node_id?: string | null;
+  path: string;
+  line?: number | null;
+  severity: "info" | "warning" | "error";
+  confidence: "high" | "medium" | "low";
+  evidence: Evidence[];
+}
+
+export interface StaticAnalysisReport {
+  sccs: StronglyConnectedComponent[];
+  dead_code: DeadCodeFinding[];
+  complexity_metrics: ComplexityMetric[];
+  hotspots: HotspotEntry[];
+  boundary_violations: BoundaryViolation[];
+  entry_point_callers: string[];
+  summary_counts: Record<string, number>;
+}
+
 export interface ScanResult {
   schema_version: string;
   scanned_at: string;
@@ -163,11 +327,12 @@ export interface ScanResult {
     matches: { call_id: string; route_id: string; status: string; reason: string }[];
   };
   architecture: {
-    circular_dependencies: { cycle: string[]; node_ids: string[] }[];
+    circular_dependencies: CircularDependency[];
     undeclared_imports: string[];
     unresolved_imports: string[];
     features: FeatureCluster[];
   };
+  static_analysis?: StaticAnalysisReport;
   tests: TestIntelligence;
   findings: Finding[];
   graph: ArchitectureGraph;
@@ -204,6 +369,9 @@ export interface ImpactReport {
   affected_features: string[];
   affected_tests: string[];
   affected_node_ids: string[];
+  circular_dependencies?: string[][];
+  complexity_metrics?: ComplexityMetric[];
+  hotspot?: HotspotEntry | null;
   confirmed_count?: number;
   heuristic_count?: number;
   summary: string;

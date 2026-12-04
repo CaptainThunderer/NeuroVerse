@@ -19,11 +19,18 @@ from neuroverse.diagnostics.api_findings import build_api_findings
 from neuroverse.graph.builder import build_graph
 from neuroverse.graph.serialization import generator_info
 from neuroverse.health.summary import compute_health
-from neuroverse.intelligence.dependencies import analyze_dependencies
+from neuroverse.intelligence.boundaries import analyze_boundaries
+from neuroverse.intelligence.complexity import analyze_complexity
+from neuroverse.intelligence.dead_code import detect_dead_code
+from neuroverse.intelligence.dependencies import (
+    analyze_dependencies,
+    detect_strongly_connected_components,
+)
 from neuroverse.intelligence.features import discover_features
+from neuroverse.intelligence.hotspots import compute_hotspots
 from neuroverse.models.code import ParseStatus
 from neuroverse.models.files import FileInfo, LanguageStat, ScanWarning
-from neuroverse.models.intelligence import ArchitectureIntelligence
+from neuroverse.models.intelligence import ArchitectureIntelligence, StaticAnalysisReport
 from neuroverse.models.result import RepositoryInfo, ScanResult, ScanStats
 from neuroverse.models.routes import ApiIntelligence
 from neuroverse.models.testing import TestIntelligence
@@ -211,6 +218,37 @@ def scan_repository(
         api=api,
         findings=findings,
     )
+    notify("static-analysis")
+    sccs = detect_strongly_connected_components(merged.modules)
+    dead_code = detect_dead_code(merged.modules, files, api.routes, graph, test_suites)
+    complexity_metrics = analyze_complexity(merged.modules, config)
+    hotspots = compute_hotspots(merged.modules, graph, complexity_metrics, sccs)
+    boundary_violations = analyze_boundaries(files, merged.modules, graph, features, config)
+    entry_callers = [
+        n.id
+        for n in graph.nodes
+        if n.kind.value in ("route", "function", "method")
+        and (
+            n.kind.value == "route"
+            or (n.path in {m.path for m in merged.modules if m.is_entry_point})
+        )
+    ][:60]
+    static_analysis = StaticAnalysisReport(
+        sccs=sccs,
+        dead_code=dead_code,
+        complexity_metrics=complexity_metrics,
+        hotspots=hotspots,
+        boundary_violations=boundary_violations,
+        entry_point_callers=entry_callers,
+        summary_counts={
+            "cycles": len(cycles),
+            "sccs": len(sccs),
+            "dead_code": len(dead_code),
+            "complexity_warnings": sum(1 for c in complexity_metrics if c.exceeded_thresholds),
+            "hotspots": len(hotspots),
+            "boundary_violations": len(boundary_violations),
+        },
+    )
 
     warnings.sort(key=lambda w: (w.path or "", w.code, w.message))
     stats = ScanStats(
@@ -248,6 +286,7 @@ def scan_repository(
         dependencies=merged.dependencies,
         api=api,
         architecture=architecture,
+        static_analysis=static_analysis,
         tests=tests_info,
         findings=findings,
         graph=graph,

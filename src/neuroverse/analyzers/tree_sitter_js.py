@@ -130,6 +130,119 @@ def _resolve_js_import(
     return ImportResolution.UNRESOLVED, None, None
 
 
+def _extract_js_calls_and_refs(fn_node) -> tuple[list[str], list[str]]:  # type: ignore[no-untyped-def]
+    calls: list[str] = []
+    refs: list[str] = []
+    seen_calls: set[str] = set()
+    seen_refs: set[str] = set()
+
+    def walk(node) -> None:  # type: ignore[no-untyped-def]
+        ntype = node.type
+        if ntype == "call_expression":
+            fn = node.child_by_field_name("function")
+            if fn is not None and fn.type in ("identifier", "member_expression"):
+                txt = _node_text(fn)
+                if txt and txt not in seen_calls:
+                    seen_calls.add(txt)
+                    calls.append(txt)
+        elif ntype == "new_expression":
+            ctor = node.child_by_field_name("constructor")
+            if ctor is not None and ctor.type in ("identifier", "member_expression"):
+                txt = _node_text(ctor)
+                if txt and txt not in seen_refs:
+                    seen_refs.add(txt)
+                    refs.append(txt)
+        for child in node.children:
+            walk(child)
+
+    walk(fn_node)
+    return calls[:30], refs[:20]
+
+
+def _extract_js_complexity(fn_node) -> tuple[int, int, int]:  # type: ignore[no-untyped-def]
+    cyclomatic = 1
+    max_depth = 0
+    nesting_types = frozenset(
+        {
+            "if_statement",
+            "for_statement",
+            "for_in_statement",
+            "while_statement",
+            "do_statement",
+            "switch_statement",
+            "try_statement",
+        }
+    )
+
+    def walk(node, depth: int, *, is_else_if: bool = False) -> None:  # type: ignore[no-untyped-def]
+        nonlocal cyclomatic, max_depth
+        ntype = node.type
+        next_depth = depth
+        if ntype in nesting_types and not is_else_if:
+            next_depth = depth + 1
+            max_depth = max(max_depth, next_depth)
+        if ntype in (
+            "if_statement",
+            "for_statement",
+            "for_in_statement",
+            "while_statement",
+            "do_statement",
+            "catch_clause",
+            "ternary_expression",
+            "switch_case",
+        ):
+            cyclomatic += 1
+        elif ntype == "binary_expression":
+            op = node.child_by_field_name("operator")
+            if op is not None and _node_text(op) in ("&&", "||", "??"):
+                cyclomatic += 1
+
+        for child in node.children:
+            if child is not node and child.type in (
+                "function_declaration",
+                "method_definition",
+                "class_declaration",
+            ):
+                continue
+            child_else_if = False
+            if ntype == "else_clause" and child.type == "if_statement":
+                child_else_if = True
+            walk(child, next_depth, is_else_if=child_else_if)
+
+    walk(fn_node, 0)
+    line_count = max(1, int(fn_node.end_point[0]) - int(fn_node.start_point[0]) + 1)
+    return cyclomatic, max_depth, line_count
+
+
+def _extract_import_bindings(import_node) -> list[str]:  # type: ignore[no-untyped-def]
+    bindings: list[str] = []
+
+    def collect(n) -> None:  # type: ignore[no-untyped-def]
+        if n.type == "import_specifier":
+            alias = n.child_by_field_name("alias")
+            name = n.child_by_field_name("name")
+            target = alias or name
+            if target is not None:
+                txt = _node_text(target)
+                if txt:
+                    bindings.append(txt)
+            return
+        if n.type == "namespace_import":
+            for ch in n.children:
+                if ch.type == "identifier":
+                    bindings.append(_node_text(ch))
+            return
+        if n.type == "identifier" and n.parent and n.parent.type == "import_clause":
+            bindings.append(_node_text(n))
+            return
+        for ch in n.children:
+            if ch.type != "string":
+                collect(ch)
+
+    collect(import_node)
+    return bindings
+
+
 def extract_js_symbols(source: bytes, path: str) -> list[SymbolInfo]:
     """Extract classes, functions, and methods from a JS/TS/JSX/TSX file."""
     symbols, _, _ = analyze_js_source(source, path, set())
@@ -140,23 +253,34 @@ def analyze_js_source(
     source: bytes, path: str, all_paths: set[str]
 ) -> tuple[list[SymbolInfo], list[ImportInfo], list[str]]:
     """Parse JS/TS source with Tree-sitter to extract symbols, imports, and exports."""
+    symbols, imports, exports, _, _ = analyze_js_details(source, path, all_paths)
+    return symbols, imports, exports
+
+
+def analyze_js_details(
+    source: bytes, path: str, all_paths: set[str]
+) -> tuple[list[SymbolInfo], list[ImportInfo], list[str], list[str], list[str]]:
+    """Parse JS/TS source into ``(symbols, imports, exports, used_names, imported_bindings)``."""
     lang_key = _language_key(path)
     if lang_key is None:
-        return [], [], []
+        return [], [], [], [], []
     parser = _get_parser(lang_key)
     if parser is None:
-        return [], [], []
+        return [], [], [], [], []
 
     tree = parser.parse(source)
     symbols: list[SymbolInfo] = []
     imports: list[ImportInfo] = []
     exports: list[str] = []
+    used_names: set[str] = set()
+    imported_bindings: list[str] = []
 
     def walk(node, current_class: str | None = None) -> None:  # type: ignore[no-untyped-def]
         ntype = node.type
         if ntype == "import_statement":
             src_node = node.child_by_field_name("source")
             spec = _node_text(src_node).strip("'\"") if src_node else ""
+            imported_bindings.extend(_extract_import_bindings(node))
             if spec:
                 res, target_path, top = _resolve_js_import(path, spec, all_paths)
                 line = node.start_point[0] + 1
@@ -176,12 +300,39 @@ def analyze_js_source(
                 )
             return
 
+        if ntype in (
+            "identifier",
+            "type_identifier",
+            "jsx_identifier",
+            "shorthand_property_identifier",
+        ):
+            parent_type = node.parent.type if node.parent else ""
+            if not (
+                (
+                    parent_type == "function_declaration"
+                    and node.parent.child_by_field_name("name") == node
+                )
+                or (
+                    parent_type == "method_definition"
+                    and node.parent.child_by_field_name("name") == node
+                )
+                or (
+                    parent_type == "class_declaration"
+                    and node.parent.child_by_field_name("name") == node
+                )
+            ):
+                txt = _node_text(node)
+                if txt:
+                    used_names.add(txt)
+
         if ntype == "export_statement":
             decl = node.child_by_field_name("declaration")
             if decl is not None:
                 name_node = decl.child_by_field_name("name")
                 if name_node is not None:
-                    exports.append(_node_text(name_node))
+                    ex_name = _node_text(name_node)
+                    exports.append(ex_name)
+                    used_names.add(ex_name)
             for child in node.children:
                 walk(child, current_class)
             return
@@ -196,6 +347,7 @@ def analyze_js_source(
                         kind=SymbolKind.CLASS,
                         line=node.start_point[0] + 1,
                         end_line=node.end_point[0] + 1,
+                        line_count=max(1, int(node.end_point[0]) - int(node.start_point[0]) + 1),
                         bases=_extract_extends(node),
                     )
                 )
@@ -206,6 +358,8 @@ def analyze_js_source(
         if ntype == "function_declaration":
             name_node = node.child_by_field_name("name")
             if name_node:
+                calls, refs = _extract_js_calls_and_refs(node)
+                cc, depth, lcnt = _extract_js_complexity(node)
                 symbols.append(
                     SymbolInfo(
                         name=_node_text(name_node),
@@ -213,11 +367,18 @@ def analyze_js_source(
                         line=node.start_point[0] + 1,
                         end_line=node.end_point[0] + 1,
                         parameters=_extract_params(node),
+                        calls=calls,
+                        references=refs,
+                        cyclomatic_complexity=cc,
+                        nesting_depth=depth,
+                        line_count=lcnt,
                     )
                 )
         elif ntype == "method_definition" and current_class:
             name_node = node.child_by_field_name("name")
             if name_node:
+                calls, refs = _extract_js_calls_and_refs(node)
+                cc, depth, lcnt = _extract_js_complexity(node)
                 symbols.append(
                     SymbolInfo(
                         name=_node_text(name_node),
@@ -226,6 +387,11 @@ def analyze_js_source(
                         end_line=node.end_point[0] + 1,
                         parent=current_class,
                         parameters=_extract_params(node),
+                        calls=calls,
+                        references=refs,
+                        cyclomatic_complexity=cc,
+                        nesting_depth=depth,
+                        line_count=lcnt,
                     )
                 )
         elif ntype == "variable_declarator":
@@ -236,6 +402,8 @@ def analyze_js_source(
                 and val_node
                 and val_node.type in ("arrow_function", "function_expression")
             ):
+                calls, refs = _extract_js_calls_and_refs(val_node)
+                cc, depth, lcnt = _extract_js_complexity(val_node)
                 symbols.append(
                     SymbolInfo(
                         name=_node_text(name_node),
@@ -243,6 +411,11 @@ def analyze_js_source(
                         line=node.start_point[0] + 1,
                         end_line=val_node.end_point[0] + 1,
                         parameters=_extract_params(val_node),
+                        calls=calls,
+                        references=refs,
+                        cyclomatic_complexity=cc,
+                        nesting_depth=depth,
+                        line_count=lcnt,
                     )
                 )
 
@@ -250,7 +423,7 @@ def analyze_js_source(
             walk(child, current_class)
 
     walk(tree.root_node)
-    return symbols, imports, exports
+    return symbols, imports, exports, sorted(used_names), sorted(set(imported_bindings))
 
 
 class JsTsAnalyzer(Analyzer):
@@ -274,7 +447,9 @@ class JsTsAnalyzer(Analyzer):
                 source = read_bytes_safe(context.root / f.path, context.config.max_file_size_bytes)
             except OSError:
                 continue
-            symbols, imports, exports = analyze_js_source(source, f.path, all_paths)
+            symbols, imports, exports, used_names, imported_bindings = analyze_js_details(
+                source, f.path, all_paths
+            )
             stem = PurePosixPath(f.path).with_suffix("").as_posix().replace("/", ".")
             result.modules.append(
                 ModuleInfo(
@@ -284,9 +459,12 @@ class JsTsAnalyzer(Analyzer):
                     aliases=[stem],
                     is_package=PurePosixPath(f.path).stem == "index",
                     parse_status=ParseStatus.PARSED,
+                    line_count=max(1, len(source.splitlines())) if source else 1,
                     imports=imports,
                     symbols=symbols,
                     exports=exports,
+                    used_names=used_names,
+                    imported_bindings=imported_bindings,
                 )
             )
         return result

@@ -14,7 +14,7 @@ from neuroverse.models.files import FileInfo, LanguageStat, ScanWarning
 from neuroverse.models.findings import Finding
 from neuroverse.models.graph import ArchitectureGraph, GeneratorInfo
 from neuroverse.models.health import HealthSummary
-from neuroverse.models.intelligence import ArchitectureIntelligence
+from neuroverse.models.intelligence import ArchitectureIntelligence, StaticAnalysisReport
 from neuroverse.models.routes import ApiIntelligence
 from neuroverse.models.testing import TestIntelligence
 
@@ -73,6 +73,7 @@ class ScanResult(NeuroModel):
     dependencies: list[DependencyDecl] = Field(default_factory=list)
     api: ApiIntelligence = Field(default_factory=ApiIntelligence)
     architecture: ArchitectureIntelligence = Field(default_factory=ArchitectureIntelligence)
+    static_analysis: StaticAnalysisReport = Field(default_factory=StaticAnalysisReport)
     tests: TestIntelligence = Field(default_factory=TestIntelligence)
     findings: list[Finding] = Field(default_factory=list)
     graph: ArchitectureGraph

@@ -1,4 +1,11 @@
-import type { ImpactReport, ScanResult, SnapshotSummary, SourceFileResponse } from "../types/neuroverse";
+import type {
+  CallChainReport,
+  ImpactReport,
+  ScanResult,
+  SnapshotSummary,
+  SourceFileResponse,
+  StaticAnalysisReport,
+} from "../types/neuroverse";
 
 export interface ConnectionInfo {
   baseUrl: string;
@@ -78,6 +85,29 @@ export class NeuroverseClient {
       method: "POST",
       body: JSON.stringify({ target }),
     });
+  }
+
+  callChain(
+    target: string,
+    direction: "callers" | "callees" | "both" = "both",
+    maxDepth = 5,
+    includeUnresolved = true
+  ) {
+    return this.request<CallChainReport>("/api/intelligence/call-chain", {
+      method: "POST",
+      body: JSON.stringify({
+        target,
+        direction,
+        max_depth: maxDepth,
+        include_unresolved: includeUnresolved,
+      }),
+    });
+  }
+
+  staticAnalysis(limit = 500) {
+    return this.request<StaticAnalysisReport & { circular_dependencies: unknown[] }>(
+      `/api/intelligence/static-analysis?limit=${limit}`
+    );
   }
 
   runTests(authorized: boolean, framework = "pytest", saveAsBaseline = false) {

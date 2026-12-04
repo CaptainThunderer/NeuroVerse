@@ -458,7 +458,11 @@ def build_graph(
                                 sym_match[0],
                                 [
                                     Evidence(
-                                        analyzer="python-imports",
+                                        analyzer=(
+                                            "python-imports"
+                                            if module.language == "python"
+                                            else "js-ts-ast"
+                                        ),
                                         kind=EvidenceKind.AST,
                                         path=module.path,
                                         line=sym.line,
@@ -483,7 +487,11 @@ def build_graph(
                                 sym_match[0],
                                 [
                                     Evidence(
-                                        analyzer="python-imports",
+                                        analyzer=(
+                                            "python-imports"
+                                            if module.language == "python"
+                                            else "js-ts-ast"
+                                        ),
                                         kind=EvidenceKind.AST,
                                         path=module.path,
                                         line=sym.line,

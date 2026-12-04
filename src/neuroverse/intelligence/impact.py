@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import deque
 
 from neuroverse.models.graph import EdgeKind, ResolutionStatus
-from neuroverse.models.intelligence import ImpactReport
+from neuroverse.models.intelligence import ComplexityMetric, HotspotEntry, ImpactReport
 from neuroverse.models.result import ScanResult
 
 
@@ -134,6 +134,38 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         f"{len(affected_features)} feature(s), and {len(affected_tests)} test suite(s)."
     )
 
+    target_node = node_map.get(start_id)
+    target_path = target_node.path if target_node else None
+    all_paths_touched = set(affected_paths)
+    if target_path:
+        all_paths_touched.add(target_path)
+
+    circular_involvement: list[list[str]] = []
+    for cyc in result.architecture.circular_dependencies:
+        if any(p in all_paths_touched for p in cyc.cycle):
+            circular_involvement.append(cyc.cycle)
+
+    related_complexity: list[ComplexityMetric] = []
+    if result.static_analysis.complexity_metrics:
+        related_complexity = [
+            cm
+            for cm in result.static_analysis.complexity_metrics
+            if cm.target_id in seed_set or (target_path is not None and cm.path == target_path)
+        ][:10]
+
+    target_hotspot: HotspotEntry | None = None
+    if target_path and result.static_analysis.hotspots:
+        target_hotspot = next(
+            (h for h in result.static_analysis.hotspots if h.path == target_path),
+            None,
+        )
+
+    summary = (
+        f"Static estimate (not a runtime guarantee): changing `{target}` may touch "
+        f"{len(direct)} direct and {len(transitive)} transitive dependents across "
+        f"{len(affected_paths)} file(s), {len(affected_routes)} route(s), "
+        f"and {len(affected_tests)} test suite(s)."
+    )
     return ImpactReport(
         target=start_id,
         target_kind=target_kind,
@@ -148,6 +180,9 @@ def analyze_impact(result: ScanResult, target: str) -> ImpactReport:
         affected_features=affected_features,
         affected_tests=affected_tests,
         affected_node_ids=sorted(affected_all | affected_routes),
+        circular_dependencies=circular_involvement,
+        complexity_metrics=related_complexity,
+        hotspot=target_hotspot,
         confirmed_count=confirmed_count,
         heuristic_count=heuristic_count,
         summary=summary,
