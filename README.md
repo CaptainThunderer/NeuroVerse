@@ -1,8 +1,8 @@
 # NEUROVERSE
 
-> **Explore. Analyze. Diagnose. Evolve.** *(NEUROVERSE is a provisional name.)*
+> **See your code. Understand its connections.**
 
-NEUROVERSE is a lightweight **Python library for software repository structure analysis, code relationship discovery, and interactive 3D architecture visualization**.
+NEUROVERSE is an offline-first, AI-free **Python library, CLI, 3D web dashboard, and Windows desktop application for software repository structure analysis, code relationship discovery, and architecture intelligence**.
 
 It scans software repositories **read-only**, discovers languages, frameworks, Python and JS/TS classes/functions, internal & external dependencies, circular imports & SCCs, multi-level call chains, conservative dead-code candidates, deterministic complexity & hotspot scores, architecture boundaries, backend routes (Flask, FastAPI, Django), frontend API calls (JS/TS `fetch`/`axios`), feature clusters, and change-impact relationships, and renders the resulting evidence-backed graph as an interactive **3D Software Universe**.
 
@@ -16,12 +16,11 @@ Repository
   → Route / API Analysis (Flask/FastAPI/Django + JS/TS matching)
   → Static Intelligence (Call Chains, Dead Code, Hotspots, Architecture Boundaries, Impact)
   → Relationship Engine & Graph Builder (evidence-backed nodes & edges)
-  → 3D Visualization (React + TypeScript + Three.js + M13 Source Viewer + M14 Intelligence)
+  → 3D Visualization (React + TypeScript + Three.js + Source Viewer + Code Intelligence)
 ```
 
-- **Core Python Library** (`src/neuroverse/`): Zero AI dependencies, zero network requirements, works standalone.
-- **3D Visualization** (`frontend/`): Dark holographic Three.js Universe with **Universe**, **Explorer**, **Diagnostic**, and **Timeline** modes and floating contextual panels.
-- **Optional Server & Desktop Companion** (`neuroverse[server]`, `desktop/`): Local `127.0.0.1` FastAPI/WebSocket service, Watchdog file monitor, and Tauri v2 desktop shell.
+- **Option A — Python Library & Self-Contained Dashboard** (`neuroverse`, `neuroverse[server]`): Zero AI dependencies, zero network requirements; bundled `_static` dashboard works from wheel installs without cloning source. See [DISTRIBUTION.md](file:///D:/Coding/NEUROVERSE/docs/DISTRIBUTION.md).
+- **Option B — Windows Desktop Application** (`desktop/`): Native Tauri v2 (`Microsoft Edge WebView2`) shell with NSIS installer (`NEUROVERSE_0.2.0_x64-setup.exe`) and loopback Python sidecar management. See [DESKTOP_INSTALLATION.md](file:///D:/Coding/NEUROVERSE/docs/DESKTOP_INSTALLATION.md).
 
 ## Windows Installation (PowerShell)
 

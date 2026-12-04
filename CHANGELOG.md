@@ -5,6 +5,12 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [0.2.0] - Unreleased
 
+### Added (Windows Desktop Release & Self-Contained Distribution)
+- **Self-Contained Python Dashboard**: Added `scripts/sync_static.py`, `MANIFEST.in`, and `[tool.setuptools.package-data]` bundling `neuroverse/_static/**` into wheel and sdist artifacts, resolved at runtime via `importlib.resources` in `_resolve_static_dir()`.
+- **Windows Desktop Hardening**: Added NEUROVERSE PNG/ICO desktop icons (`desktop/src-tauri/icons/`), NSIS `currentUser` installer configuration in `tauri.conf.json`, and hardened `desktop/src-tauri/src/lib.rs` with multi-candidate Python discovery, `CREATE_NO_WINDOW`, `20s` non-blocking readiness timeout, native error dialogs, stderr capture, non-breaking stdout draining, and clean shutdown across `WindowEvent::Destroyed` / `RunEvent::Exit`.
+- **Extended CI Release Pipeline**: Added independent `Frontend Build`, `Python Distribution`, and `Windows Desktop (Tauri)` validation jobs in `.github/workflows/ci.yml` alongside the Python `3.11`/`3.12`/`3.13` matrix.
+- **Distribution & Desktop Docs**: Added `docs/DESKTOP_RELEASE_AUDIT.md`, `docs/DESKTOP_INSTALLATION.md`, and `docs/DISTRIBUTION.md`, and updated `docs/RELEASE_GUIDE.md`, `README.md`, and `CHANGELOG.md`.
+
 ### Added (Production Readiness & Release Hardening)
 - Clean wheel (`py3-none-any.whl`) and source (`tar.gz`) package verification plus complete `[project.urls]` metadata.
 - Security hardening: `#token=` URL fragment authentication with `window.history.replaceState` scrubbing, HTTP `Origin` validation, `run_server` loopback host enforcement (`allow_network=False`), Bearer redaction in `redact_secrets`, expanded sensitive credential patterns, and race-free exclusive `NamedTemporaryFile` atomic writes.

@@ -431,14 +431,21 @@ def watch(
 
 
 def _resolve_static_dir() -> Path | None:
-    """Locate built frontend static assets from package bundle or repository checkout."""
-    candidates = (
-        Path(__file__).resolve().parents[1] / "_static",
-        Path(__file__).resolve().parents[3] / "frontend" / "dist",
-    )
-    for cand in candidates:
-        if cand.is_dir() and (cand / "index.html").is_file():
-            return cand
+    """Locate built frontend static assets via importlib.resources or source checkout."""
+    from importlib.resources import files
+
+    try:
+        pkg_static = files("neuroverse").joinpath("_static")
+        if pkg_static.is_dir() and pkg_static.joinpath("index.html").is_file():
+            static_path = Path(str(pkg_static))
+            if static_path.is_dir():
+                return static_path
+    except (ImportError, FileNotFoundError, OSError, TypeError):
+        pass
+
+    dev_dist = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+    if dev_dist.is_dir() and (dev_dist / "index.html").is_file():
+        return dev_dist
     return None
 
 

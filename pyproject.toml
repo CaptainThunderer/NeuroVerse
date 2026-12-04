@@ -67,7 +67,7 @@ version = { attr = "neuroverse._version.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-neuroverse = ["py.typed"]
+neuroverse = ["py.typed", "_static/*", "_static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
