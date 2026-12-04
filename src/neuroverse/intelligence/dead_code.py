@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 
@@ -154,10 +155,14 @@ def detect_dead_code(
     # Track names explicitly imported from each target module or referenced across other modules.
     explicitly_imported_by_target: dict[str, set[str]] = {}
     all_module_used_names: dict[str, set[str]] = {}
+    name_module_counts: Counter[str] = Counter()
     any_dynamic = any(m.has_dynamic_dispatch for m in modules)
 
     for m in modules:
-        all_module_used_names[m.path] = set(m.used_names)
+        used_m = set(m.used_names)
+        all_module_used_names[m.path] = used_m
+        for uname in used_m:
+            name_module_counts[uname] += 1
         for imp in m.imports:
             if imp.target_path and imp.name:
                 explicitly_imported_by_target.setdefault(imp.target_path, set()).add(imp.name)
@@ -165,11 +170,11 @@ def detect_dead_code(
     def referenced_externally(symbol_name: str, owner_path: str) -> bool:
         if symbol_name in explicitly_imported_by_target.get(owner_path, set()):
             return True
-        return any(
-            symbol_name in used
-            for path, used in all_module_used_names.items()
-            if path != owner_path
-        )
+        total_refs = name_module_counts.get(symbol_name, 0)
+        if total_refs == 0:
+            return False
+        own_offset = 1 if symbol_name in all_module_used_names.get(owner_path, set()) else 0
+        return total_refs > own_offset
 
     for mod in modules:
         if mod.parse_status is not ParseStatus.PARSED:

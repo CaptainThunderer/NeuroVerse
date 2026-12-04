@@ -14,11 +14,13 @@ _KEY_VALUE = re.compile(
     r"(?i)\b(?P<key>[\w.-]*(?:api[_-]?key|token|secret|password|passwd)[\w.-]*)"
     r"(?P<sep>\s*[=:]\s*)(?P<value>[^\s,;]+)"
 )
+_BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{6,}")
 
 REDACTED = "***"
 
 
 def redact_secrets(text: str) -> str:
-    """Return ``text`` with URL credentials and ``key=value`` secrets masked."""
+    """Return ``text`` with URL credentials, Bearer tokens, and ``key=value`` secrets masked."""
     text = _URL_USERINFO.sub(lambda m: f"{m.group('scheme')}{REDACTED}@", text)
+    text = _BEARER.sub(f"Bearer {REDACTED}", text)
     return _KEY_VALUE.sub(lambda m: f"{m.group('key')}{m.group('sep')}{REDACTED}", text)

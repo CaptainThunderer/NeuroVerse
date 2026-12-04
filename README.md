@@ -90,6 +90,17 @@ print(scan.health.status, len(diagnostics), len(scan.static_analysis.hotspots), 
 
 - Read-only static scanning by default; repository code is never imported or executed during scans.
 - Explicit user authorization required before executing any test suite (`--yes` / `authorized=True`).
+- Loopback-only (`127.0.0.1`) server binding with random session tokens passed via URL fragments (`#token=...`) and path-confined `/api/source` access blocking `.env` and credential files.
+
+## Documentation
+
+- [Installation Guide](docs/INSTALLATION.md) (core, `[server]`, wheel builds, optional Tauri desktop)
+- [Quickstart Workflow](docs/QUICKSTART.md)
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Security Model](docs/SECURITY.md) & [SECURITY.md](SECURITY.md)
+- [Performance & Scaling](docs/PERFORMANCE.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Release Guide](docs/RELEASE_GUIDE.md) & [CONTRIBUTING.md](CONTRIBUTING.md)
 - Symlinks outside the repository root are never followed.
 - Credential-like files (`.env`, `*.pem`, `*.key`) are never opened; secrets are redacted from manifest values and error messages.
 - Local API binds to `127.0.0.1` with ephemeral ports, per-session random tokens, and WebSocket Origin validation.

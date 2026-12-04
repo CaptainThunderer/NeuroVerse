@@ -50,9 +50,40 @@ export async function resolveConnection(): Promise<ConnectionInfo> {
     }
   }
 
-  const params = new URLSearchParams(window.location.search);
-  const port = params.get("port");
-  const token = params.get("token") || "";
+  const STORAGE_KEY = "neuroverse_session_token";
+  const hashRaw = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+  const queryParams = new URLSearchParams(window.location.search);
+
+  const port = queryParams.get("port");
+  let token = hashParams.get("token") || queryParams.get("token") || "";
+
+  if (token) {
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, token);
+    } catch {
+      // sessionStorage unavailable
+    }
+    // Scrub secret token immediately from address bar & browser history
+    hashParams.delete("token");
+    queryParams.delete("token");
+    const nextSearch = queryParams.toString();
+    const nextHash = hashParams.toString();
+    const cleanUrl =
+      window.location.pathname +
+      (nextSearch ? `?${nextSearch}` : "") +
+      (nextHash ? `#${nextHash}` : "");
+    window.history.replaceState(null, "", cleanUrl);
+  } else {
+    try {
+      token = window.sessionStorage.getItem(STORAGE_KEY) || "";
+    } catch {
+      token = "";
+    }
+  }
+
   if (port) {
     return { baseUrl: `http://127.0.0.1:${port}`, token };
   }
@@ -120,6 +151,13 @@ export class NeuroverseClient {
     }
 
     if (!res.ok) {
+      if (res.status === 401) {
+        try {
+          window.sessionStorage.removeItem("neuroverse_session_token");
+        } catch {
+          // ignore
+        }
+      }
       const text = await res.text();
       throw new Error(parseErrorDetail(text, res.status));
     }

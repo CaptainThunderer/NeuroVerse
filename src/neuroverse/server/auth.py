@@ -41,10 +41,16 @@ def is_allowed_origin(origin: str | None) -> bool:
 
 def make_token_dependency(expected_token: str) -> Callable[..., Awaitable[None]]:
     async def require_token(
+        origin: str | None = Header(default=None),
         x_neuroverse_token: str | None = Header(default=None),
         authorization: str | None = Header(default=None),
         token: str | None = Query(default=None),
     ) -> None:
+        if not is_allowed_origin(origin):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-origin request from non-loopback origin is forbidden.",
+            )
         candidate = x_neuroverse_token or token
         if not candidate and authorization and authorization.lower().startswith("bearer "):
             candidate = authorization[7:].strip()

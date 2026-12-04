@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from neuroverse.models.result import ScanResult
 from neuroverse.models.testing import TestRunResult
+
+logger = logging.getLogger(__name__)
 
 
 def default_db_path(repo_root: Path) -> Path:
@@ -116,27 +121,31 @@ class HistoryStore:
     def list_snapshots(
         self, repo_path: str | None = None, limit: int = 30
     ) -> list[SnapshotSummary]:
-        with self._connect() as conn:
-            if repo_path:
-                rows = conn.execute(
-                    """
-                    SELECT id, repo_path, repo_name, commit_sha, branch, scanned_at,
-                           health_status, health_score, files_total, findings_count
-                    FROM snapshots WHERE repo_path = ?
-                    ORDER BY scanned_at DESC LIMIT ?
-                    """,
-                    (repo_path, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT id, repo_path, repo_name, commit_sha, branch, scanned_at,
-                           health_status, health_score, files_total, findings_count
-                    FROM snapshots
-                    ORDER BY scanned_at DESC LIMIT ?
-                    """,
-                    (limit,),
-                ).fetchall()
+        try:
+            with self._connect() as conn:
+                if repo_path:
+                    rows = conn.execute(
+                        """
+                        SELECT id, repo_path, repo_name, commit_sha, branch, scanned_at,
+                               health_status, health_score, files_total, findings_count
+                        FROM snapshots WHERE repo_path = ?
+                        ORDER BY scanned_at DESC LIMIT ?
+                        """,
+                        (repo_path, limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        """
+                        SELECT id, repo_path, repo_name, commit_sha, branch, scanned_at,
+                               health_status, health_score, files_total, findings_count
+                        FROM snapshots
+                        ORDER BY scanned_at DESC LIMIT ?
+                        """,
+                        (limit,),
+                    ).fetchall()
+        except sqlite3.Error as exc:
+            logger.warning("Failed to list snapshots from %s: %s", self.db_path, exc)
+            return []
         return [
             SnapshotSummary(
                 id=r["id"],
@@ -154,13 +163,21 @@ class HistoryStore:
         ]
 
     def get_snapshot(self, snapshot_id: str) -> ScanResult | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT result_json FROM snapshots WHERE id = ?", (snapshot_id,)
-            ).fetchone()
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT result_json FROM snapshots WHERE id = ?", (snapshot_id,)
+                ).fetchone()
+        except sqlite3.Error as exc:
+            logger.warning("Failed to read snapshot %s from %s: %s", snapshot_id, self.db_path, exc)
+            return None
         if row is None:
             return None
-        return ScanResult.model_validate_json(row["result_json"])
+        try:
+            return ScanResult.model_validate_json(row["result_json"])
+        except (ValidationError, ValueError) as exc:
+            logger.warning("Corrupted snapshot payload %s ignored: %s", snapshot_id, exc)
+            return None
 
     def diff_snapshots(self, older_id: str, newer_id: str) -> dict[str, object] | None:
         older = self.get_snapshot(older_id)

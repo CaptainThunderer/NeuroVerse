@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -101,7 +102,11 @@ class ServerState:
     def store(self) -> HistoryStore | None:
         if self.repo_path is None:
             return None
-        return HistoryStore(default_db_path(self.repo_path))
+        try:
+            return HistoryStore(default_db_path(self.repo_path))
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("HistoryStore unavailable at %s: %s", self.repo_path, exc)
+            return None
 
     async def broadcast(self, event: str, payload: dict[str, Any]) -> None:
         dead: list[WebSocket] = []
@@ -187,7 +192,12 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         store = state.store()
-        snap_id = store.save_snapshot(result) if store else None
+        snap_id: str | None = None
+        if store is not None:
+            try:
+                snap_id = store.save_snapshot(result)
+            except (OSError, sqlite3.Error) as exc:
+                logger.warning("Failed to save snapshot (non-fatal): %s", exc)
         state.set_scan_result(result, snapshot_id=snap_id)
         await state.broadcast(
             "scan_completed",
@@ -605,6 +615,9 @@ def create_app(
     return app
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
 def find_ephemeral_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -619,8 +632,13 @@ def run_server(
     initial_repo: str | None = None,
     static_dir: Path | None = None,
     print_ready: bool = True,
+    allow_network: bool = False,
 ) -> None:
-    """Start the local FastAPI server on 127.0.0.1 with an ephemeral or chosen port."""
+    """Start the local FastAPI server (loopback-only unless ``allow_network=True``)."""
+    if not allow_network and host not in _LOOPBACK_HOSTS:
+        raise ValueError(
+            f"Refusing to bind non-loopback host '{host}' without explicit allow_network=True."
+        )
     actual_port = port if port > 0 else find_ephemeral_port()
     token = session_token or generate_session_token()
     app = create_app(session_token=token, initial_repo=initial_repo, static_dir=static_dir)

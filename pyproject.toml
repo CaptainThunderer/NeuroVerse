@@ -12,7 +12,7 @@ license = { text = "MIT" }
 authors = [{ name = "NEUROVERSE contributors" }]
 keywords = ["static-analysis", "repository", "dependency-graph", "developer-tools"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
@@ -54,6 +54,11 @@ dev = [
 
 [project.scripts]
 neuroverse = "neuroverse.cli.app:main"
+
+[project.urls]
+Homepage = "https://github.com/CaptainThunderer/NeuroVerse"
+Repository = "https://github.com/CaptainThunderer/NeuroVerse"
+Issues = "https://github.com/CaptainThunderer/NeuroVerse/issues"
 
 [tool.setuptools.dynamic]
 version = { attr = "neuroverse._version.__version__" }

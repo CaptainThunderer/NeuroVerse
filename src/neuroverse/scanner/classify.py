@@ -91,8 +91,10 @@ def detect_language(rel_path: str, head: bytes | None = None) -> tuple[str | Non
 # --- sensitive files -------------------------------------------------------------------
 
 _SENSITIVE_PATTERNS = (
-    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_dsa", "id_ecdsa",
-    "id_ed25519", ".npmrc", ".pypirc", ".netrc",
+    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+    ".npmrc", ".pypirc", ".netrc", ".git-credentials", ".htpasswd",
+    "*credentials*.json", "*service-account*.json", "secrets.yml", "secrets.yaml",
 )  # fmt: skip
 _SENSITIVE_EXEMPT_SUFFIXES = (".example", ".sample", ".template", ".dist")
 

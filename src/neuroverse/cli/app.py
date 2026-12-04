@@ -1,9 +1,4 @@
-"""Typer command-line interface.
-
-Implemented: ``scan``, ``graph``, ``routes``, ``health``, ``validate``, ``schema``, ``version``.
-Commands for later milestones (``launch``, ``diagnose``, ``report``, ``test``) are
-intentionally not registered yet.
-"""
+"""Typer command-line interface."""
 
 import json
 import logging
@@ -34,7 +29,10 @@ from neuroverse.scanner.pipeline import ScanProgress, scan_repository
 
 app = typer.Typer(
     name="neuroverse",
-    help="NEUROVERSE: read-only repository intelligence (M1: structure and dependency mapping).",
+    help=(
+        "NEUROVERSE: offline, read-only software repository intelligence "
+        "and 3D architecture visualization."
+    ),
     no_args_is_help=True,
     add_completion=False,
 )
@@ -200,7 +198,7 @@ def health(
     allow_broad_root: BroadOpt = False,
     json_output: JsonOpt = False,
 ) -> None:
-    """Show project health. In M1 this is honestly 'unknown': nothing is tested yet."""
+    """Show evidence-based project health dimensions and warnings."""
     config = _config(exclude, gitignore, 2 * 1024 * 1024, None, allow_broad_root)
     result = _run_scan(path, config, quiet=json_output)
     if json_output:
@@ -398,8 +396,14 @@ def watch(
     """Monitor a repository for file changes and report deltas live."""
     import time
 
-    from neuroverse.scanner.paths import resolve_root
-    from neuroverse.watcher import RepositoryWatcher
+    try:
+        from neuroverse.scanner.paths import resolve_root
+        from neuroverse.watcher import RepositoryWatcher
+    except ImportError as exc:
+        raise _fail(
+            "The 'watch' command requires optional server dependencies. "
+            'Install them with: pip install "neuroverse[server]"'
+        ) from exc
 
     try:
         root = resolve_root(path)
@@ -426,6 +430,18 @@ def watch(
         out.print("Stopped watching.")
 
 
+def _resolve_static_dir() -> Path | None:
+    """Locate built frontend static assets from package bundle or repository checkout."""
+    candidates = (
+        Path(__file__).resolve().parents[1] / "_static",
+        Path(__file__).resolve().parents[3] / "frontend" / "dist",
+    )
+    for cand in candidates:
+        if cand.is_dir() and (cand / "index.html").is_file():
+            return cand
+    return None
+
+
 @app.command()
 def launch(
     path: PathArg = Path("."),
@@ -439,8 +455,15 @@ def launch(
     import webbrowser
 
     from neuroverse.scanner.paths import resolve_root
-    from neuroverse.server.app import find_ephemeral_port, run_server
-    from neuroverse.server.auth import generate_session_token
+
+    try:
+        from neuroverse.server.app import find_ephemeral_port, run_server
+        from neuroverse.server.auth import generate_session_token
+    except ImportError as exc:
+        raise _fail(
+            "The 'launch' command requires optional server dependencies. "
+            'Install them with: pip install "neuroverse[server]"'
+        ) from exc
 
     try:
         root = resolve_root(path)
@@ -449,12 +472,22 @@ def launch(
 
     actual_port = port if port > 0 else find_ephemeral_port()
     token = generate_session_token()
-    pkg_dir = Path(__file__).resolve().parents[3]
-    static_dir = pkg_dir / "frontend" / "dist"
-    url = f"http://127.0.0.1:{actual_port}/?token={token}"
+    static_dir = _resolve_static_dir()
+    if static_dir is None:
+        err.print(
+            "[yellow]warning:[/] Frontend web bundle not found; starting API-only server. "
+            "Build 'frontend/dist' with 'cd frontend && npm install && npm run build' "
+            "to enable the dashboard."
+        )
+    # Use a URL fragment (#token=...) so HTTP requests/Referer headers never carry the secret.
+    url = f"http://127.0.0.1:{actual_port}/#token={token}"
 
-    out.print(f"Starting NEUROVERSE for [cyan]{escape(str(root))}[/] at [link={url}]{url}[/link]")
-    if not no_browser:
+    out.print(
+        f"Starting NEUROVERSE for [cyan]{escape(str(root))}[/] on http://127.0.0.1:{actual_port}/"
+    )
+    if no_browser:
+        out.print(f"Session link: [link={url}]{url}[/link]")
+    elif static_dir is not None:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
     run_server(
@@ -462,7 +495,7 @@ def launch(
         port=actual_port,
         session_token=token,
         initial_repo=str(root),
-        static_dir=static_dir if static_dir.is_dir() else None,
+        static_dir=static_dir,
         print_ready=False,
     )
 
@@ -475,9 +508,19 @@ def serve(
     port: Annotated[int, typer.Option("--port")] = 0,
 ) -> None:
     """Internal sidecar entrypoint used by the Tauri desktop shell."""
-    from neuroverse.server.app import run_server
+    try:
+        from neuroverse.server.app import run_server
+    except ImportError as exc:
+        raise _fail(
+            "NEUROVERSE server requires optional dependencies: pip install 'neuroverse[server]'"
+        ) from exc
 
-    run_server(host="127.0.0.1", port=0 if ephemeral else port, print_ready=True)
+    run_server(
+        host="127.0.0.1",
+        port=0 if ephemeral else port,
+        static_dir=_resolve_static_dir(),
+        print_ready=True,
+    )
 
 
 def main() -> None:

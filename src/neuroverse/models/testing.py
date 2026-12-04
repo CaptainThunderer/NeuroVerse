@@ -11,6 +11,8 @@ from neuroverse.models.common import NeuroModel
 
 
 class TestFramework(StrEnum):
+    __test__ = False
+
     PYTEST = "pytest"
     PLAYWRIGHT = "playwright"
     JEST = "jest"
@@ -28,6 +30,8 @@ class TestCategory(StrEnum):
 
 
 class TestCaseStatus(StrEnum):
+    __test__ = False
+
     PASSED = "passed"
     FAILED = "failed"
     SKIPPED = "skipped"

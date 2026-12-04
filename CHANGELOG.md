@@ -3,9 +3,15 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/);
 versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_version`.
 
-## [0.2.0] - Unreleased (milestones M2–M14)
+## [0.2.0] - Unreleased
 
-### Added (M14 — Advanced Static Analysis & Code Intelligence)
+### Added (Production Readiness & Release Hardening)
+- Clean wheel (`py3-none-any.whl`) and source (`tar.gz`) package verification plus complete `[project.urls]` metadata.
+- Security hardening: `#token=` URL fragment authentication with `window.history.replaceState` scrubbing, HTTP `Origin` validation, `run_server` loopback host enforcement (`allow_network=False`), Bearer redaction in `redact_secrets`, expanded sensitive credential patterns, and race-free exclusive `NamedTemporaryFile` atomic writes.
+- Performance & reliability: threaded file hashing (`ThreadPoolExecutor`) yielding ~3× speedup at 5,000 files, web-framework-gated Python route parsing, $O(1)$ cross-module dead-code reference index, and graceful recovery for corrupted SQLite history DBs or missing `[server]` extras.
+- Governance & operations docs: `CONTRIBUTING.md`, `SECURITY.md`, `docs/INSTALLATION.md`, `docs/QUICKSTART.md`, `docs/SECURITY.md`, `docs/PERFORMANCE.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE_GUIDE.md`, `docs/PRODUCTION_READINESS_AUDIT.md`, and `docs/PRODUCTION_READINESS_REPORT.md`.
+
+### Added (Static Analysis & Code Intelligence)
 - **M14.1 Call Chain Exploration**: Multi-level caller/callee tracing (`call_chains.py`), route-to-handler resolution, recursive cycle detection, and unresolved call separation (`POST /api/intelligence/call-chain`, `Neuroverse.call_chain()`).
 - **M14.2 Conservative Dead-Code Detection**: Unused imports, functions, classes, methods, exports, and modules (`dead_code.py`) with `confirmed` / `likely` / `uncertain` confidence and framework/entry-point/test/decorator protections.
 - **M14.3 Cycles & SCCs**: Elementary cycles with import line/statement evidence and Tarjan Strongly Connected Components across Python and JS/TS.

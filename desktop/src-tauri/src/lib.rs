@@ -47,7 +47,12 @@ fn spawn_python_sidecar() -> (BackendConnection, Child) {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("Failed to start NEUROVERSE Python engine sidecar");
+        .unwrap_or_else(|err| {
+            panic!(
+                "Failed to start NEUROVERSE Python sidecar using '{}': {}. Install Python 3.11+ and `pip install neuroverse[server]` or set NEUROVERSE_PYTHON.",
+                python_bin, err
+            )
+        });
 
     let stdout = child.stdout.take().expect("Sidecar stdout unavailable");
     let reader = BufReader::new(stdout);
@@ -68,6 +73,15 @@ fn spawn_python_sidecar() -> (BackendConnection, Child) {
                 break;
             }
         }
+    }
+
+    if port == 0 || token.is_empty() {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!(
+            "NEUROVERSE Python sidecar exited before reporting readiness. Ensure `neuroverse[server]` dependencies are installed for '{}'.",
+            python_bin
+        );
     }
 
     (BackendConnection { port, token }, child)

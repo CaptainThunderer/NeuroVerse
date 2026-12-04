@@ -7,6 +7,7 @@ import os
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -165,10 +166,27 @@ def scan_repository(
 
     files: list[FileInfo] = []
     total = len(walked.files)
-    for index, found in enumerate(walked.files, start=1):
-        files.append(_describe_file(found, config, warnings))
-        if index % 200 == 0:
-            notify("hash", index, total)
+    if total >= 32:
+
+        def _worker(found: DiscoveredFile) -> tuple[FileInfo, list[ScanWarning]]:
+            local_warnings: list[ScanWarning] = []
+            info = _describe_file(found, config, local_warnings)
+            return info, local_warnings
+
+        workers = min(8, max(2, os.cpu_count() or 4))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for index, (info, local_warnings) in enumerate(
+                pool.map(_worker, walked.files, chunksize=16), start=1
+            ):
+                files.append(info)
+                warnings.extend(local_warnings)
+                if index % 200 == 0:
+                    notify("hash", index, total)
+    else:
+        for index, found in enumerate(walked.files, start=1):
+            files.append(_describe_file(found, config, warnings))
+            if index % 200 == 0:
+                notify("hash", index, total)
     notify("hash", total, total)
 
     merged = AnalyzerResult()

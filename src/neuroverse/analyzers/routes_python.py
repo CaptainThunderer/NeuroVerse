@@ -294,6 +294,9 @@ def _flatten_lists(value: ast.expr) -> list[ast.expr]:
     return []
 
 
+_WEB_FRAMEWORKS = frozenset({"flask", "fastapi", "django", "starlette"})
+
+
 class PythonRouteAnalyzer(Analyzer):
     """Discovers Flask, FastAPI and Django routes."""
 
@@ -306,6 +309,13 @@ class PythonRouteAnalyzer(Analyzer):
             for m in (context.prior.modules if context.prior else [])
             if m.parse_status is ParseStatus.PARSED
         ]
+        has_web = any(
+            m.path.endswith("urls.py") or (imp.top_level or "").lower() in _WEB_FRAMEWORKS
+            for m in modules
+            for imp in m.imports
+        ) or any(m.path.endswith("urls.py") for m in modules)
+        if not has_web:
+            return result
         by_path = {m.path: m for m in modules}
         trees = {m.path: t for m in modules if (t := _parse(context, m)) is not None}
         routes = _FlaskFastApiModel(by_path, trees).routes(trees)
