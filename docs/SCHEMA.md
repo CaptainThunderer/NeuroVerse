@@ -5,7 +5,7 @@ Two documents, both with `schema_version` (currently `1.1`) and `generator`:
 - **Scan result** (`neuroverse scan -o`): repository, config, files, languages, frameworks, modules (with imports),
   dependencies, graph, health, warnings, stats.
 - **Graph document** (`neuroverse graph -o` / `scan --graph-output`): `repository_name`, `scanned_at`, `graph`.
-  This is the intended input for the future desktop visualization.
+  This is the standalone graph export used by external visualization clients.
 
 Machine-readable schemas: `neuroverse schema scan-result` and `neuroverse schema graph-document`.
 
@@ -19,7 +19,7 @@ Minor bumps are additive; major bumps are breaking.
 Node ids: `repo`, `dir:<path>`, `file:<path>`, `module:<path>`, `dep:<ecosystem>:<normalized-name>`,
 `ext:python:<import-name>`, `framework:<language>:<slug>`. Edge ids: `<kind>:<source>-><target>`.
 Node kinds also include `route`. Edge kinds: `contains`, `imports`, `imports_package`, `declares`, `uses`, `defines_route`, `calls_api`. Every edge has >= 1 evidence item.
-Node `health` is always `unknown` in M1. Lists are sorted, so output is deterministic apart from
+Node `health` defaults to `unknown` when no runtime evidence or warning findings exist. Lists are sorted, so output is deterministic apart from
 `scanned_at` and `stats.duration_seconds`.
 
 Health statuses: `healthy`, `warning`, `failed`, `unknown`, `not_tested`.

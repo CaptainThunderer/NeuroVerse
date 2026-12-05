@@ -26,6 +26,7 @@ from neuroverse.models.common import NeuroModel
 from neuroverse.models.graph import GraphDocument
 from neuroverse.models.result import ScanResult
 from neuroverse.scanner.pipeline import ScanProgress, scan_repository
+from neuroverse.viz import launch_browser_visualization
 
 app = typer.Typer(
     name="neuroverse",
@@ -273,15 +274,14 @@ def version() -> None:
     out.print(f"neuroverse {__version__} (schema {SCHEMA_VERSION})")
 
 
-@app.command()
-def diagnose(
-    path: PathArg = Path("."),
-    json_output: JsonOpt = False,
-    exclude: ExcludeOpt = None,
-    gitignore: GitignoreOpt = True,
-    allow_broad_root: BroadOpt = False,
+def _run_analysis(
+    path: Path,
+    json_output: bool,
+    exclude: list[str] | None,
+    gitignore: bool,
+    allow_broad_root: bool,
 ) -> None:
-    """Run full static diagnostics (API, dependencies, cycles, features)."""
+    """Shared static diagnostics and intelligence output helper."""
     config = _config(exclude, gitignore, 2 * 1024 * 1024, None, allow_broad_root)
     result = _run_scan(path, config, quiet=json_output)
     if json_output:
@@ -292,15 +292,53 @@ def diagnose(
                 c.model_dump(mode="json") for c in result.architecture.circular_dependencies
             ],
             "features": [ft.model_dump(mode="json") for ft in result.architecture.features],
+            "static_analysis": result.static_analysis.model_dump(mode="json"),
         }
         _emit(json.dumps(payload, indent=2) + "\n")
         return
 
+    sa = result.static_analysis
+    complexity_warnings = sum(1 for m in sa.complexity_metrics if m.exceeded_thresholds)
     out.print(render_summary(result))
+    out.print(
+        f"\n[bold]Static Intelligence:[/] "
+        f"{len(result.architecture.circular_dependencies)} circular deps, "
+        f"{len(sa.dead_code)} dead-code candidates, "
+        f"{complexity_warnings} complexity warnings, "
+        f"{len(sa.hotspots)} hotspots, "
+        f"{len(sa.boundary_violations)} boundary violations"
+    )
+    if sa.hotspots:
+        top = ", ".join(f"{h.path} ({h.score:.1f}/100)" for h in sa.hotspots[:3])
+        out.print(f"[bold]Top Hotspots:[/] {escape(top)}")
     if result.findings:
         out.print(f"\n[bold]Findings ({len(result.findings)}):[/]")
         for f in result.findings:
             out.print(f"  • [{f.severity.value}] {escape(f.title)} — {escape(f.message)}")
+
+
+@app.command()
+def analyze(
+    path: PathArg = Path("."),
+    json_output: JsonOpt = False,
+    exclude: ExcludeOpt = None,
+    gitignore: GitignoreOpt = True,
+    allow_broad_root: BroadOpt = False,
+) -> None:
+    """Run full static analysis (dependencies, cycles, hotspots, boundaries, APIs)."""
+    _run_analysis(path, json_output, exclude, gitignore, allow_broad_root)
+
+
+@app.command()
+def diagnose(
+    path: PathArg = Path("."),
+    json_output: JsonOpt = False,
+    exclude: ExcludeOpt = None,
+    gitignore: GitignoreOpt = True,
+    allow_broad_root: BroadOpt = False,
+) -> None:
+    """Run full static diagnostics (API, dependencies, cycles, features)."""
+    _run_analysis(path, json_output, exclude, gitignore, allow_broad_root)
 
 
 @app.command()
@@ -401,8 +439,8 @@ def watch(
         from neuroverse.watcher import RepositoryWatcher
     except ImportError as exc:
         raise _fail(
-            "The 'watch' command requires optional server dependencies. "
-            'Install them with: pip install "neuroverse[server]"'
+            "The 'watch' command requires optional visualization dependencies. "
+            'Install them with: pip install "neuroverse[viz]"'
         ) from exc
 
     try:
@@ -430,23 +468,32 @@ def watch(
         out.print("Stopped watching.")
 
 
-def _resolve_static_dir() -> Path | None:
-    """Locate built frontend static assets via importlib.resources or source checkout."""
-    from importlib.resources import files
-
+def _run_visualize(path: Path, port: int, no_browser: bool, allow_broad_root: bool) -> None:
+    """Shared handler for ``neuroverse visualize`` and ``neuroverse launch``."""
     try:
-        pkg_static = files("neuroverse").joinpath("_static")
-        if pkg_static.is_dir() and pkg_static.joinpath("index.html").is_file():
-            static_path = Path(str(pkg_static))
-            if static_path.is_dir():
-                return static_path
-    except (ImportError, FileNotFoundError, OSError, TypeError):
-        pass
+        launch_browser_visualization(
+            path,
+            port=port,
+            open_browser=not no_browser,
+            allow_broad_root=allow_broad_root,
+            on_info=lambda msg: out.print(escape(msg)),
+            on_warn=lambda msg: err.print(f"[yellow]{escape(msg)}[/]"),
+        )
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
 
-    dev_dist = Path(__file__).resolve().parents[3] / "frontend" / "dist"
-    if dev_dist.is_dir() and (dev_dist / "index.html").is_file():
-        return dev_dist
-    return None
+
+@app.command()
+def visualize(
+    path: PathArg = Path("."),
+    port: Annotated[int, typer.Option("--port", help="Port to bind (0 for ephemeral).")] = 0,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Do not open a browser tab.")
+    ] = False,
+    allow_broad_root: BroadOpt = False,
+) -> None:
+    """Launch the local NEUROVERSE server and open interactive 3D visualization in a browser."""
+    _run_visualize(path, port, no_browser, allow_broad_root)
 
 
 @app.command()
@@ -456,55 +503,10 @@ def launch(
     no_browser: Annotated[
         bool, typer.Option("--no-browser", help="Do not open a browser tab.")
     ] = False,
+    allow_broad_root: BroadOpt = False,
 ) -> None:
-    """Launch the NEUROVERSE local engine and 3D Universe web interface."""
-    import threading
-    import webbrowser
-
-    from neuroverse.scanner.paths import resolve_root
-
-    try:
-        from neuroverse.server.app import find_ephemeral_port, run_server
-        from neuroverse.server.auth import generate_session_token
-    except ImportError as exc:
-        raise _fail(
-            "The 'launch' command requires optional server dependencies. "
-            'Install them with: pip install "neuroverse[server]"'
-        ) from exc
-
-    try:
-        root = resolve_root(path)
-    except NeuroverseError as exc:
-        raise _fail(str(exc)) from exc
-
-    actual_port = port if port > 0 else find_ephemeral_port()
-    token = generate_session_token()
-    static_dir = _resolve_static_dir()
-    if static_dir is None:
-        err.print(
-            "[yellow]warning:[/] Frontend web bundle not found; starting API-only server. "
-            "Build 'frontend/dist' with 'cd frontend && npm install && npm run build' "
-            "to enable the dashboard."
-        )
-    # Use a URL fragment (#token=...) so HTTP requests/Referer headers never carry the secret.
-    url = f"http://127.0.0.1:{actual_port}/#token={token}"
-
-    out.print(
-        f"Starting NEUROVERSE for [cyan]{escape(str(root))}[/] on http://127.0.0.1:{actual_port}/"
-    )
-    if no_browser:
-        out.print(f"Session link: [link={url}]{url}[/link]")
-    elif static_dir is not None:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-
-    run_server(
-        host="127.0.0.1",
-        port=actual_port,
-        session_token=token,
-        initial_repo=str(root),
-        static_dir=static_dir,
-        print_ready=False,
-    )
+    """Alias for ``visualize`` — launch the interactive 3D visualization in a browser."""
+    _run_visualize(path, port, no_browser, allow_broad_root)
 
 
 @app.command(hidden=True)
@@ -514,18 +516,19 @@ def serve(
     ] = True,
     port: Annotated[int, typer.Option("--port")] = 0,
 ) -> None:
-    """Internal sidecar entrypoint used by the Tauri desktop shell."""
+    """Internal sidecar entrypoint for the optional desktop companion."""
     try:
         from neuroverse.server.app import run_server
+        from neuroverse.viz import resolve_static_dir
     except ImportError as exc:
         raise _fail(
-            "NEUROVERSE server requires optional dependencies: pip install 'neuroverse[server]'"
+            'Optional visualization dependencies missing: pip install "neuroverse[viz]"'
         ) from exc
 
     run_server(
         host="127.0.0.1",
         port=0 if ephemeral else port,
-        static_dir=_resolve_static_dir(),
+        static_dir=resolve_static_dir(),
         print_ready=True,
     )
 

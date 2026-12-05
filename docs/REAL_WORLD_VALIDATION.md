@@ -1,5 +1,7 @@
 # Real-World Repository Validation
 
+> **Historical Note:** Point-in-time validation snapshot recorded prior to the Python-first (`[viz]`) packaging consolidation.
+
 ## 1. Target Repositories
 
 1. **Primary Target**: `D:\Coding\ChronoKeep` (read-only scan; target repository untouched).

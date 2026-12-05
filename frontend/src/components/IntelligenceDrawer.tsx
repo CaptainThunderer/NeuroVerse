@@ -425,7 +425,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
   ];
 
   return (
-    <aside className="hud-glass pointer-events-auto w-full lg:w-[25rem] min-h-[14rem] max-h-full rounded-2xl flex flex-col overflow-hidden text-xs shrink-0">
+    <aside className="hud-glass pointer-events-auto w-full lg:w-[21rem] xl:w-[24rem] min-h-0 max-h-[42vh] lg:max-h-full rounded-2xl flex flex-col overflow-hidden text-xs shrink-0">
       {/* Header */}
       <div className="px-3.5 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -447,7 +447,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="px-2 py-1.5 border-b border-slate-800/70 flex items-center gap-1 overflow-x-auto hud-scroll shrink-0">
+      <div className="px-2 py-1.5 border-b border-slate-800/70 flex flex-wrap items-center gap-1 shrink-0">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -1131,22 +1131,38 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
               </div>
             ) : impact ? (
               <div className="space-y-2.5">
-                <div className="p-2.5 rounded-lg bg-slate-900/75 border border-cyan-500/30 text-[11px] text-slate-200 space-y-1.5">
-                  <div>{impact.summary}</div>
-                  <div className="flex flex-wrap gap-1.5 text-[10px]">
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">
-                      Confirmed edges: {impact.confirmed_count ?? 0}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300">
-                      Heuristic edges: {impact.heuristic_count ?? 0}
-                    </span>
-                    {impact.hotspot && (
-                      <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/30 text-rose-200">
-                        Hotspot: {impact.hotspot.score}/100 (#{impact.hotspot.rank})
-                      </span>
-                    )}
+                {impact.target_kind === "unknown" && impact.affected_node_ids.length === 0 ? (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-lg bg-amber-950/45 border border-amber-500/45 text-amber-200 text-[11px] space-y-1"
+                  >
+                    <div className="font-semibold text-amber-300">
+                      Target not found in scanned graph
+                    </div>
+                    <div>
+                      No file, module, route, or symbol matched{" "}
+                      <span className="font-mono text-amber-100">{impact.target}</span>. Enter a
+                      scanned relative path, module name, or select a node in the 3D canvas.
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="p-2.5 rounded-lg bg-slate-900/75 border border-cyan-500/30 text-[11px] text-slate-200 space-y-1.5">
+                    <div>{impact.summary}</div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">
+                        Confirmed edges: {impact.confirmed_count ?? 0}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300">
+                        Heuristic edges: {impact.heuristic_count ?? 0}
+                      </span>
+                      {impact.hotspot && (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/30 text-rose-200">
+                          Hotspot: {impact.hotspot.score}/100 (#{impact.hotspot.rank})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {(impact.circular_dependencies || []).length > 0 && (
                   <div className="p-2 rounded-lg bg-amber-950/30 border border-amber-500/35 text-[11px] space-y-1">

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import socket
 import sqlite3
@@ -147,7 +148,19 @@ def create_app(
         yield
         state.stop_watcher()
 
-    app = FastAPI(title="NEUROVERSE Local Engine API", version=__version__, lifespan=lifespan)
+    fastapi_kwargs: dict[str, Any] = {
+        "title": "NEUROVERSE Local Engine API",
+        "version": __version__,
+        "lifespan": lifespan,
+    }
+    if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+        fastapi_kwargs["telemetry"] = {
+            "tracing": False,
+            "metrics": False,
+            "logs": False,
+            "operation_spans": False,
+        }
+    app = FastAPI(**fastapi_kwargs)
     app.state.nv = state
 
     app.add_middleware(

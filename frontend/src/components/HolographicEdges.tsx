@@ -31,20 +31,28 @@ function buildCurvedPoints(
   const lift = Math.min(3.5, dist * 0.14);
   const ctrl = midVec.clone().add(new THREE.Vector3(0, lift, 0));
 
+  // Offset badge slightly toward target (t=0.65) and perpendicular to edge so it stays clear of hub labels
+  const dir = vb.clone().sub(va);
+  const perp = new THREE.Vector3(-dir.z, 0, dir.x);
+  if (perp.lengthSq() > 1e-4) {
+    perp.normalize().multiplyScalar(0.55);
+  }
+
   if (!highQuality || dist < 1.5) {
+    const badgePos = va.clone().lerp(vb, 0.65).add(perp);
     return {
       points: [
         [a.x, a.y, a.z],
         [b.x, b.y, b.z],
       ],
-      mid: [midVec.x, midVec.y, midVec.z],
+      mid: [badgePos.x, badgePos.y, badgePos.z],
       ctrl,
     };
   }
 
   const curve = new THREE.QuadraticBezierCurve3(va, ctrl, vb);
   const sampled = curve.getPoints(14).map((p): [number, number, number] => [p.x, p.y, p.z]);
-  const midSample = curve.getPoint(0.5);
+  const midSample = curve.getPoint(0.65).add(perp);
   return {
     points: sampled,
     mid: [midSample.x, midSample.y, midSample.z],
@@ -180,7 +188,7 @@ export const HolographicEdges: React.FC<HolographicEdgesProps> = React.memo(
             opacity={opacity}
           />
           {agg.count > 1 && (showMidpointBadges || isDirect || isSelectedAgg) && (
-            <Html center zIndexRange={[10, 0]} position={mid}>
+            <Html center zIndexRange={[4, 0]} position={mid}>
               <button
                 onClick={(ev) => {
                   ev.stopPropagation();

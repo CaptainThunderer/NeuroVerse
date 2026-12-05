@@ -1,19 +1,16 @@
 # Release Engineering & Distribution Guide
 
-NEUROVERSE supports three clearly separated distribution paths. Keep them independent so core CLI users never pull unnecessary web/desktop dependencies. See [DISTRIBUTION.md](file:///D:/Coding/NEUROVERSE/docs/DISTRIBUTION.md) and [DESKTOP_INSTALLATION.md](file:///D:/Coding/NEUROVERSE/docs/DESKTOP_INSTALLATION.md) for details.
+NEUROVERSE provides two cleanly separated installation profiles sharing the same offline-first, AI-free Python engine:
 
-## Distribution Paths
-
-| Path | Target Audience | Requirements | Command / Entrypoint |
+| Profile | Target Audience | Requirements | Install Command |
 |---|---|---|---|
-| **A. Core Python Library & CLI** (`neuroverse`) | CI pipelines, offline scripts, static analyzers | Python >= 3.11 | `pip install dist/*.whl` -> `neuroverse scan` |
-| **B. Self-Contained Web Dashboard** (`neuroverse[server]`) | Local interactive 3D architecture exploration | Python >= 3.11 (Node needed only at build time) | `pip install "dist/*.whl[server]"` -> `neuroverse launch .` |
-| **C. Windows Desktop Application** (`desktop/`) | Native desktop window wrapper | Python >= 3.11 + `neuroverse[server]`, WebView2 | Install `NEUROVERSE_0.2.0_x64-setup.exe` |
+| **A. Core Library & CLI** (`neuroverse`) | Python scripts, CI pipelines, offline static analysis | Python >= 3.11 | `pip install neuroverse` -> `neuroverse scan .` |
+| **B. Browser Visualization** (`neuroverse[viz]`) | Local interactive 3D architecture UI (`127.0.0.1`) | Python >= 3.11 (prebuilt UI bundled in wheel) | `pip install "neuroverse[viz]"` -> `neuroverse visualize .` |
 
 ## Pre-Release Build & Verification Checklist
 
 1. **Ensure Clean Git State**: `git status` shows no unintended artifacts (`dist/`, `build/`, `src/neuroverse/_static/`, `.neuroverse/`, temporary files).
-2. **Version Bump**: Verify `src/neuroverse/_version.py`, `frontend/package.json`, `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, and `desktop/src-tauri/tauri.conf.json` match the target release version, and update `CHANGELOG.md`.
+2. **Version Consistency**: Verify `src/neuroverse/_version.py` and `frontend/package.json` match the target release version, and update `CHANGELOG.md`.
 3. **Run Full Backend & Frontend Verification**:
    ```powershell
    ruff check .
@@ -25,20 +22,13 @@ NEUROVERSE supports three clearly separated distribution paths. Keep them indepe
    npm run build
    cd ..
    ```
-4. **Sync Frontend Assets & Build Python Distributions (`dist/`)**:
+4. **Sync Bundled Dashboard Assets & Build Distributions (`dist/`)**:
    ```powershell
    python scripts/sync_static.py
    python -m build
    ```
-5. **Verify Clean Virtual Environment Install (Outside Workspace)**:
-   - Install `dist/neuroverse-<ver>-py3-none-any.whl` in a fresh venv without `[server]` and confirm `neuroverse scan` works without importing `fastapi` or `watchdog`.
-   - Install `dist/neuroverse-<ver>-py3-none-any.whl[server]` in a second venv outside the repository and confirm `_resolve_static_dir()` finds `site-packages/neuroverse/_static/index.html` and `neuroverse launch` serves the full 3D dashboard.
-6. **Build Windows Desktop Installer** (on Windows host with Rust + MSVC Build Tools + WebView2, or via GitHub Actions `windows-desktop` job):
-   ```powershell
-   cd desktop
-   npm install
-   npx tauri build
-   ```
-   Output: `desktop/src-tauri/target/release/bundle/nsis/NEUROVERSE_<ver>_x64-setup.exe`
-7. **Confirm Remote CI**: Verify all GitHub Actions jobs in `.github/workflows/ci.yml` pass (`Python (3.11/3.12/3.13)`, `Frontend Build`, `Python Distribution`, and `Windows Desktop (Tauri)`).
-8. **Publish (Manual / Authorized Only)**: Never publish wheels to PyPI or create public GitHub Releases automatically without explicit release authorization.
+5. **Verify Clean Virtual Environment Installs (Outside Workspace)**:
+   - Install `dist/neuroverse-<ver>-py3-none-any.whl` in a fresh venv without `[viz]`, verify `from neuroverse import Project; Project(...).scan()` works without importing `fastapi` or `watchdog`.
+   - Install `dist/neuroverse-<ver>-py3-none-any.whl[viz]` in a second venv outside the repository, verify `resolve_static_dir()` finds `site-packages/neuroverse/_static/index.html`, and verify `neuroverse visualize` serves the complete 3D UI cleanly.
+6. **Confirm Remote CI**: Verify all GitHub Actions jobs in `.github/workflows/ci.yml` pass (`Python 3.11/3.12/3.13`, `Frontend Build`, and `Python Distribution`).
+7. **Publish (Manual / Authorized Only)**: Never publish wheels to PyPI (`twine upload dist/*`) or create public releases without explicit authorization.

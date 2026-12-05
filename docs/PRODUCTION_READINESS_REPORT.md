@@ -1,5 +1,7 @@
 # NEUROVERSE — Production Readiness Report
 
+> **Historical Note:** Point-in-time release-engineering report recorded prior to the Python-first (`[viz]`) packaging consolidation.
+
 **Repository:** `D:\Coding\NEUROVERSE` (`https://github.com/CaptainThunderer/NeuroVerse.git`)  
 **Release Version:** `0.2.0` (Schema `1.1`)  
 **Audit Baseline Commit:** `64923565bb7423815f96023beaa456c555c55e2b`  

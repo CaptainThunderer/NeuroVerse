@@ -320,6 +320,18 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    if (!reportOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        reportAbortRef.current?.abort();
+        setReportOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [reportOpen]);
+
   const handleDownloadReport = () => {
     const isJson = reportFormat === "json";
     const content = isJson ? reportJson : reportText;
@@ -566,12 +578,12 @@ export function App() {
       {/* Non-overlapping Flex HUD Overlay */}
       <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-3 sm:p-4 gap-3">
         {/* Top Floating Command Bar */}
-        <header className="hud-glass pointer-events-auto relative rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
+        <header className="hud-glass pointer-events-auto relative rounded-2xl px-3 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-initial">
             <span className="text-sm font-bold tracking-wider text-cyan-300 shrink-0">
               NEUROVERSE
             </span>
-            <div className="relative flex items-center gap-1.5 bg-slate-950/80 border border-slate-700/80 rounded-xl px-2.5 py-1 min-w-0 flex-1 sm:flex-initial">
+            <div className="relative flex items-center gap-1.5 bg-slate-950/80 border border-slate-700/80 rounded-xl px-2 py-1 min-w-0 flex-1 lg:flex-initial">
               <button
                 onClick={handlePickFolder}
                 className="text-slate-400 hover:text-cyan-300 shrink-0"
@@ -589,7 +601,7 @@ export function App() {
                 onKeyDown={(e) => e.key === "Enter" && handleScan()}
                 placeholder="Repository path..."
                 aria-label="Repository path"
-                className="bg-transparent text-xs text-slate-100 w-full sm:w-44 md:w-52 lg:w-64 focus:outline-none min-w-0"
+                className="bg-transparent text-xs text-slate-100 w-full sm:w-40 lg:w-44 xl:w-56 focus:outline-none min-w-0"
               />
               {repoPickerOpen && (
                 <div className="hud-glass absolute left-0 top-9 z-50 w-72 rounded-xl p-2 text-xs space-y-1 shadow-xl">
@@ -634,8 +646,8 @@ export function App() {
           </div>
 
           {scan && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <div className="flex items-center gap-1.5 bg-slate-950/75 border border-slate-700/80 rounded-xl px-2.5 py-1">
+            <div className="flex items-center gap-1.5 flex-wrap lg:flex-nowrap shrink-0">
+              <div className="flex items-center gap-1.5 bg-slate-950/75 border border-slate-700/80 rounded-xl px-2 py-1">
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <input
                   value={searchQuery}
@@ -643,7 +655,7 @@ export function App() {
                   onKeyDown={(e) => e.key === "Enter" && handleSearchFocus()}
                   placeholder="Locate node..."
                   aria-label="Locate node"
-                  className="bg-transparent text-xs text-slate-100 w-24 md:w-32 lg:w-40 focus:outline-none"
+                  className="bg-transparent text-xs text-slate-100 w-24 lg:w-28 xl:w-36 focus:outline-none"
                 />
                 {searchQuery && (
                   <button
@@ -1072,11 +1084,18 @@ export function App() {
 
       {reportOpen && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="hud-glass w-full max-w-3xl rounded-2xl p-5 flex flex-col max-h-[82vh] space-y-3">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="diagnostic-report-title"
+            className="hud-glass w-full max-w-3xl rounded-2xl p-5 flex flex-col max-h-[82vh] space-y-3"
+          >
             <div className="flex flex-wrap justify-between items-center pb-3 border-b border-slate-800 gap-2">
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-cyan-300" />
-                <h2 className="text-base font-semibold text-white">Diagnostic Report</h2>
+                <h2 id="diagnostic-report-title" className="text-base font-semibold text-white">
+                  Diagnostic Report
+                </h2>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 <button

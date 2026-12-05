@@ -21,14 +21,16 @@ from neuroverse.scanner.pipeline import ProgressCallback, scan_repository
 from neuroverse.storage.db import HistoryStore, default_db_path
 from neuroverse.testing.regression import build_test_findings, compare_test_runs
 from neuroverse.testing.runner import run_tests as execute_tests
+from neuroverse.viz import launch_browser_visualization
 
 
-class Neuroverse:
-    """A software repository to analyze, inspect, and visualize.
+class Project:
+    """A software repository to scan, analyze, inspect, and visualize.
 
-    >>> project = Neuroverse("./my-project")  # doctest: +SKIP
-    >>> scan = project.scan()                 # doctest: +SKIP
-    >>> diagnostics = project.diagnose()      # doctest: +SKIP
+    >>> project = Project("./my-project")  # doctest: +SKIP
+    >>> result = project.scan()            # doctest: +SKIP
+    >>> graph = project.graph              # doctest: +SKIP
+    >>> project.visualize()                # doctest: +SKIP
     """
 
     def __init__(
@@ -45,8 +47,17 @@ class Neuroverse:
         self._last_scan = scan_repository(self.root, self.config, progress=progress)
         return self._last_scan
 
+    def analyze(self, *, progress: ProgressCallback | None = None) -> ScanResult:
+        """Run full repository scan and deterministic static code intelligence."""
+        return self.scan(progress=progress)
+
     def _ensure_scan(self) -> ScanResult:
         return self._last_scan if self._last_scan is not None else self.scan()
+
+    @property
+    def graph(self) -> ArchitectureGraph:
+        """Return the evidence-backed architecture graph for this repository."""
+        return self._ensure_scan().graph
 
     def diagnose(self, *, progress: ProgressCallback | None = None) -> list[Finding]:
         """Run a scan and return all evidence-backed diagnostic findings."""
@@ -55,10 +66,6 @@ class Neuroverse:
     def routes(self) -> ApiIntelligence:
         """Return discovered backend routes, frontend API calls, and matches."""
         return self._ensure_scan().api
-
-    def graph(self) -> ArchitectureGraph:
-        """Return the evidence-backed architecture graph."""
-        return self._ensure_scan().graph
 
     def health(self) -> HealthSummary:
         """Return the conservative repository health summary."""
@@ -74,6 +81,24 @@ class Neuroverse:
         """Trace multi-level callers and callees for ``target``."""
         return analyze_call_chain(
             self._ensure_scan(), target, direction=direction, max_depth=max_depth
+        )
+
+    def visualize(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        open_browser: bool = True,
+        allow_network: bool = False,
+    ) -> str:
+        """Start the local server (optional ``neuroverse[viz]`` extras) and open the 3D UI."""
+        return launch_browser_visualization(
+            self.root,
+            host=host,
+            port=port,
+            open_browser=open_browser,
+            allow_network=allow_network,
+            allow_broad_root=self.config.allow_broad_root,
         )
 
     def run_tests(
@@ -111,5 +136,13 @@ class Neuroverse:
         return generate_markdown_report(self._ensure_scan())
 
 
-# Backwards-compatible alias from M1/M2
+# Backwards-compatible legacy handles preserving ``graph()`` as a method
+class Neuroverse(Project):
+    """Legacy alias for :class:`Project` preserving the ``graph()`` method."""
+
+    def graph(self) -> ArchitectureGraph:  # type: ignore[override]
+        """Return the evidence-backed architecture graph."""
+        return self._ensure_scan().graph
+
+
 Neuron = Neuroverse

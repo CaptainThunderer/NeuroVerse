@@ -1,4 +1,4 @@
-"""Local FastAPI and WebSocket service for NEUROVERSE Desktop and Web UI."""
+"""Local FastAPI and WebSocket visualization service for NEUROVERSE."""
 
 from neuroverse.server.app import create_app, run_server
 

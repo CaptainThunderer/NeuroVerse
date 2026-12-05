@@ -30,7 +30,7 @@ def verify_token_value(provided: str | None, expected: str) -> bool:
 
 
 def is_allowed_origin(origin: str | None) -> bool:
-    """Validate that an HTTP/WebSocket Origin is localhost or Tauri."""
+    """Validate that an HTTP/WebSocket Origin is localhost or optional desktop shell."""
     if not origin:
         return True
     if origin in _ALLOWED_TAURI_ORIGINS:

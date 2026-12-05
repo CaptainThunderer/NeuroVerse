@@ -19,6 +19,5 @@ Extend `NodeKind`/`EdgeKind`, emit them in `graph/builder.py` with `Evidence`, b
 `health/summary.py` holds the aggregation rule. Later milestones replace `not_tested` dimensions with evidence-backed
 statuses; never relax "unknown is not healthy".
 
-## Reserved
-CLI `launch` / `diagnose` / `report` / `test`; SQLite storage for baselines (M3); `api/` (FastAPI + WebSockets) and
-`desktop/` (Tauri + React Three Fiber) arrive with M7/M6. No placeholder code exists for them.
+## Additional Modules
+CLI commands (`visualize` / `launch` / `analyze` / `diagnose` / `report` / `test`), SQLite snapshot storage (`storage/db.py`), and the optional FastAPI/WebSocket visualization backend + React/Three.js frontend (`server/`, `frontend/`).

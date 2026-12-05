@@ -1,4 +1,6 @@
-# Architecture (M1)
+# Architecture (Initial Core Design)
+
+> **Historical Note:** This document describes the initial core scanner and graph layout; subsequent visualization, code exploration, and static intelligence modules live under `src/neuroverse/server/`, `src/neuroverse/intelligence/`, and `frontend/`.
 
 ## Layout
 

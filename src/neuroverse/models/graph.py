@@ -88,7 +88,7 @@ class GeneratorInfo(NeuroModel):
 
 
 class GraphDocument(NeuroModel):
-    """Standalone graph export, intended for consumers such as the desktop app."""
+    """Standalone graph export, intended for consumers such as the visualization UI."""
 
     schema_version: str
     generator: GeneratorInfo

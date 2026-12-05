@@ -83,5 +83,5 @@ class ScanResult(NeuroModel):
 
     @property
     def health_score(self) -> float | None:
-        """Numeric health score; ``None`` when no evidence-based score exists (always in M1)."""
+        """Numeric health score; ``None`` when no evidence-based score has been collected."""
         return self.health.score

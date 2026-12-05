@@ -124,10 +124,10 @@ export const SourceViewerPanel: React.FC<SourceViewerPanelProps> = ({
 
   return (
     <section
-      className={`hud-glass pointer-events-auto rounded-xl flex flex-col overflow-hidden transition-all min-h-[14rem] shrink ${
+      className={`hud-glass pointer-events-auto rounded-xl flex flex-col overflow-hidden transition-all min-h-0 shrink ${
         expanded
-          ? "w-[min(58rem,calc(100vw-26rem))] h-full"
-          : "w-full lg:w-[min(32rem,38vw)] max-h-full"
+          ? "w-[min(54rem,calc(100vw-24rem))] h-full"
+          : "w-full lg:w-[min(26rem,30vw)] xl:w-[min(30rem,34vw)] max-h-[45vh] lg:max-h-full"
       }`}
       aria-label="Source code viewer"
     >

@@ -1,11 +1,13 @@
-"""NEUROVERSE: repository intelligence engine (provisional name).
+"""NEUROVERSE: offline, AI-free repository intelligence and 3D architecture visualization.
 
 Public API::
 
-    from neuroverse import Neuron
+    from neuroverse import Project
 
-    result = Neuron("./my-project").scan()
-    print(result.health.status)   # "unknown" in M1: no health evidence is collected yet
+    project = Project("./my-project")
+    result = project.scan()
+    graph = project.graph
+    project.visualize()
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from neuroverse.models import (
     HealthStatus,
     ScanResult,
 )
-from neuroverse.project import Neuron, Neuroverse
+from neuroverse.project import Neuron, Neuroverse, Project
 from neuroverse.scanner.pipeline import scan_repository
 
 logging.getLogger("neuroverse").addHandler(logging.NullHandler())
@@ -47,6 +49,7 @@ __all__ = [
     "Neuron",
     "Neuroverse",
     "NeuroverseError",
+    "Project",
     "ScanConfig",
     "ScanResult",
     "SchemaVersionError",

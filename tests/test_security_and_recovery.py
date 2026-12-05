@@ -34,7 +34,7 @@ def test_loopback_host_enforcement_and_non_loopback_origin_blocked(tmp_path: Pat
     )
     assert r_evil.status_code == 403
 
-    # Loopback / Tauri origins allowed cleanly
+    # Loopback browser origins allowed cleanly
     r_local = client.post(
         "/api/scan",
         json={"path": str(tmp_path)},

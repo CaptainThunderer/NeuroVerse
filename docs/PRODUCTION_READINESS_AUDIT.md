@@ -1,5 +1,7 @@
 # NEUROVERSE — Production Readiness Audit
 
+> **Historical Note:** Point-in-time audit snapshot recorded prior to the Python-first (`[viz]`) packaging consolidation; see `README.md` and `docs/INSTALLATION.md` for current installation profiles.
+
 **Audit target:** `D:\Coding\NEUROVERSE` (`HEAD` at audit start: `64923565bb7423815f96023beaa456c555c55e2b`)  
 **Scope:** Complete evaluation across architecture, packaging, core/optional/frontend dependencies, Tauri desktop shell, local API security, configuration, persistence, error handling, CI, automated tests, and documentation.
 

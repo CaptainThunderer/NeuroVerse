@@ -5,11 +5,11 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [0.2.0] - Unreleased
 
-### Added (Windows Desktop Release & Self-Contained Distribution)
-- **Self-Contained Python Dashboard**: Added `scripts/sync_static.py`, `MANIFEST.in`, and `[tool.setuptools.package-data]` bundling `neuroverse/_static/**` into wheel and sdist artifacts, resolved at runtime via `importlib.resources` in `_resolve_static_dir()`.
-- **Windows Desktop Hardening**: Added NEUROVERSE PNG/ICO desktop icons (`desktop/src-tauri/icons/`), NSIS `currentUser` installer configuration in `tauri.conf.json`, and hardened `desktop/src-tauri/src/lib.rs` with multi-candidate Python discovery, `CREATE_NO_WINDOW`, `20s` non-blocking readiness timeout, native error dialogs, stderr capture, non-breaking stdout draining, and clean shutdown across `WindowEvent::Destroyed` / `RunEvent::Exit`.
-- **Extended CI Release Pipeline**: Added independent `Frontend Build`, `Python Distribution`, and `Windows Desktop (Tauri)` validation jobs in `.github/workflows/ci.yml` alongside the Python `3.11`/`3.12`/`3.13` matrix.
-- **Distribution & Desktop Docs**: Added `docs/DESKTOP_RELEASE_AUDIT.md`, `docs/DESKTOP_INSTALLATION.md`, and `docs/DISTRIBUTION.md`, and updated `docs/RELEASE_GUIDE.md`, `README.md`, and `CHANGELOG.md`.
+### Changed (Python-First Architecture & Compatibility)
+- Refocused NEUROVERSE on three clean tiers: **NEUROVERSE CORE** (`pip install neuroverse`), **NEUROVERSE VISION** (`pip install "neuroverse[viz]"` with `[server]` kept as a compatibility alias), and the optional **NEUROVERSE DESKTOP** companion (`desktop/`, with no mandatory Python dependency).
+- Added canonical `Project` public class (`from neuroverse import Project`) with `@property Project.graph`, `Project.analyze()`, and `Project.visualize()`, while preserving backwards-compatible `Neuroverse` / `Neuron` subclass handles where `Neuroverse.graph()` remains a method.
+- Added `neuroverse analyze` and `neuroverse visualize` CLI commands sharing unified helpers with `diagnose` and `launch` (and preserving `serve` for the optional desktop companion).
+- Kept self-contained `_static/**` wheel/sdist frontend bundling (`scripts/sync_static.py`, `MANIFEST.in`, `importlib.resources` in `neuroverse.viz.resolve_static_dir()`), and streamlined `.github/workflows/ci.yml` to validate Python `3.11`/`3.12`/`3.13`, `frontend`, `python-distribution` (`[viz]`), and optional `windows-desktop`.
 
 ### Added (Production Readiness & Release Hardening)
 - Clean wheel (`py3-none-any.whl`) and source (`tar.gz`) package verification plus complete `[project.urls]` metadata.

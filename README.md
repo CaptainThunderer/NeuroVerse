@@ -2,104 +2,127 @@
 
 > **See your code. Understand its connections.**
 
-NEUROVERSE is an offline-first, AI-free **Python library, CLI, 3D web dashboard, and Windows desktop application for software repository structure analysis, code relationship discovery, and architecture intelligence**.
+NEUROVERSE is an offline-first, AI-free **Python library for software repository intelligence, static code analysis, architecture discovery, relationship analysis, and interactive 3D browser visualization**.
 
-It scans software repositories **read-only**, discovers languages, frameworks, Python and JS/TS classes/functions, internal & external dependencies, circular imports & SCCs, multi-level call chains, conservative dead-code candidates, deterministic complexity & hotspot scores, architecture boundaries, backend routes (Flask, FastAPI, Django), frontend API calls (JS/TS `fetch`/`axios`), feature clusters, and change-impact relationships, and renders the resulting evidence-backed graph as an interactive **3D Software Universe**.
+## What Problems NEUROVERSE Solves
+
+Large codebases hide cross-module coupling, unused code, circular imports, mismatched frontend-to-backend APIs, and risky refactor targets. NEUROVERSE analyzes any repository **read-only and without executing target code** to map its structure, trace real relationships with source evidence, and let you explore the system interactively in a 3D browser workspace.
 
 ## Architecture
 
 ```
-Repository
-  → Scanner (safe traversal, .gitignore, hashing, language & framework detection)
-  → Language Parsers & Symbol Extraction (Python AST, Tree-sitter JS/TS, Complexity)
-  → Import & Dependency Analysis (internal modules, declared vs installed, cycles & SCCs)
-  → Route / API Analysis (Flask/FastAPI/Django + JS/TS matching)
-  → Static Intelligence (Call Chains, Dead Code, Hotspots, Architecture Boundaries, Impact)
-  → Relationship Engine & Graph Builder (evidence-backed nodes & edges)
-  → 3D Visualization (React + TypeScript + Three.js + Source Viewer + Code Intelligence)
+Repository (Read-Only)
+  → Safe Scanner (.gitignore pruning, hashing, symlink/secret protection)
+  → Language & Framework Discovery (Python AST, Tree-sitter JS/TS, manifests)
+  → Dependency & API Analysis (imports, cycles/SCCs, Flask/FastAPI/Django routes, fetch/axios matching)
+  → Static Code Intelligence (call chains, dead code, complexity, hotspots, boundaries, impact)
+  → Evidence-Backed Architecture Graph (nodes, edges, source references)
+  → Interactive 3D Browser Visualization (optional `neuroverse[viz]` FastAPI + React/Three.js bundle)
 ```
 
-- **Option A — Python Library & Self-Contained Dashboard** (`neuroverse`, `neuroverse[server]`): Zero AI dependencies, zero network requirements; bundled `_static` dashboard works from wheel installs without cloning source. See [DISTRIBUTION.md](file:///D:/Coding/NEUROVERSE/docs/DISTRIBUTION.md).
-- **Option B — Windows Desktop Application** (`desktop/`): Native Tauri v2 (`Microsoft Edge WebView2`) shell with NSIS installer (`NEUROVERSE_0.2.0_x64-setup.exe`) and loopback Python sidecar management. See [DESKTOP_INSTALLATION.md](file:///D:/Coding/NEUROVERSE/docs/DESKTOP_INSTALLATION.md).
+## Installation
 
-## Windows Installation (PowerShell)
+NEUROVERSE requires **Python 3.11+**. End users installing built distributions do **not** need Node.js.
 
-### Core Python Library & CLI
+### Core Python Library & CLI (Minimal, Offline)
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -e .
+pip install neuroverse
 ```
 
-### With Optional Server, 3D Web UI & Dev Tools
+Core dependencies: `pydantic`, `typer`, `rich`, `pathspec`, `tree-sitter`, `tree-sitter-javascript`, `tree-sitter-typescript`. Core imports never load FastAPI, Uvicorn, Watchdog, or web server modules.
+
+### With Interactive 3D Browser Visualization
 
 ```powershell
-pip install -e ".[server,dev]"
-
-cd frontend
-npm install
-npm run build
-cd ..
-
-neuroverse launch .
+pip install "neuroverse[viz]"
 ```
 
-### Optional Tauri Desktop App (Windows)
+Includes `fastapi`, `uvicorn`, `watchdog`, and the pre-built Three.js web dashboard (`neuroverse/_static`). See [Installation Guide](docs/INSTALLATION.md) for source/editable and development setups.
 
-Requires the Rust toolchain (`winget install Rustlang.Rustup`) and Microsoft Edge WebView2:
+## Python API
 
-```powershell
-cd desktop
-npm install
-npx tauri build
+```python
+from neuroverse import Project
+
+project = Project("D:/Coding/MyProject")
+result = project.scan()
+
+# Evidence-backed architecture graph
+graph = project.graph
+print(f"{len(graph.nodes)} nodes, {len(graph.edges)} edges")
+
+# Static code intelligence & change impact
+impact = project.impact("src/app.py")
+chain = project.call_chain("handle_request", direction="both", max_depth=4)
+report_md = project.report()
+
+# Launch local loopback (127.0.0.1) browser visualization (requires neuroverse[viz])
+project.visualize()
 ```
+
+*(Backwards-compatible aliases `Neuroverse` and `Neuron` remain exported alongside `Project`.)*
 
 ## CLI Usage
 
 ```powershell
-neuroverse scan .                       # summary tables
-neuroverse scan . -o scan.json          # full versioned JSON
+neuroverse scan .                       # read-only repository scan & summary tables
+neuroverse analyze .                    # full static intelligence (cycles, dead code, hotspots, boundaries, APIs)
+neuroverse visualize .                  # start 127.0.0.1 server and open 3D Universe in browser (requires [viz])
 neuroverse routes examples/api_fullstack
 neuroverse graph . -o graph.json
 neuroverse health .
-neuroverse diagnose .                   # static architecture & API diagnostics
-neuroverse test . --yes --baseline      # explicitly authorized test run
 neuroverse report . -o report.md        # Markdown diagnostic report
-neuroverse watch .                      # live Watchdog file monitor (requires [server])
-neuroverse launch .                     # local FastAPI/WS + 3D Universe UI (requires [server])
+neuroverse test . --yes --baseline      # explicitly authorized test execution
+neuroverse watch .                      # live file watcher (requires [viz])
 neuroverse version
-neuroverse schema scan-result
 ```
 
-## Public Python API
+`neuroverse diagnose` and `neuroverse launch` remain supported aliases for `analyze` and `visualize`.
 
-```python
-from neuroverse import Neuroverse
+## Supported Languages & Frameworks
 
-project = Neuroverse(".")
-scan = project.scan()
-diagnostics = project.diagnose()
-impact = project.impact("src/neuroverse/project.py")
-chain = project.call_chain("Neuroverse.scan")
-print(scan.health.status, len(diagnostics), len(scan.static_analysis.hotspots), impact.summary)
-```
+- **Code & AST / Tree-sitter Analysis:** Python, JavaScript, TypeScript, JSX, TSX
+- **Manifest & Web/Config Discovery:** `pyproject.toml`, `requirements*.txt`, `package.json`, JSON, YAML, HTML, CSS, Markdown
+- **Framework & API Route Discovery:** Flask (blueprints & decorators), FastAPI (`APIRouter`, nested routers), Django (`urlpatterns`, `include`, `re_path`), and JS/TS frontend clients (`fetch`, `axios`)
+
+## Static Analysis Capabilities
+
+- Multi-level caller/callee tracing (`Call Chains`) with cycle & unresolved call tracking
+- Circular dependency & Tarjan Strongly Connected Component (SCC) detection
+- Conservative dead-code detection with framework, test, and decorator protections
+- Deterministic complexity metrics (cyclomatic complexity, nesting depth, LOC, parameter/method counts)
+- Structural coupling & complexity hotspot scoring (`0–100`)
+- Configurable architecture boundary & layering rule analysis
+- Transitive change-impact simulation across files, modules, routes, features, and tests
+- Syntax-highlighted Source Viewer & Progressive 3D Holographic Visualization
+
+## Limitations & Accuracy Boundaries
+
+- Static analysis never executes scanned repository code; dynamic dispatch, runtime monkey-patching, or reflection calls are flagged conservatively as heuristic or unresolved rather than fabricated as confirmed edges.
+- Repository `health` remains `unknown` / `not_tested` for runtime dimensions until tests are explicitly authorized (`--yes` / `authorized=True`).
+- On repositories exceeding `10,000` dense modules, deep static intelligence passes scale nonlinearly; use `--exclude` or `ScanConfig(max_files=...)`.
+
+## Bundled Examples
+
+Explore ready-made sample repositories under `examples/`:
+- `examples/api_fullstack` — Multi-framework Flask + FastAPI + Django + React JS/TS app
+- `examples/flask_react_app` — Flask backend with React frontend & tests
+- `examples/problem_repo` — Deliberate parse errors, undeclared imports, and secret-redaction fixtures
+- `examples/src_layout_package` — Standard Python `src/` layout package
 
 ## Safety Guarantees
 
-- Read-only static scanning by default; repository code is never imported or executed during scans.
-- Explicit user authorization required before executing any test suite (`--yes` / `authorized=True`).
-- Loopback-only (`127.0.0.1`) server binding with random session tokens passed via URL fragments (`#token=...`) and path-confined `/api/source` access blocking `.env` and credential files.
+- Read-only scanning; `.gitignore` rules respected; symlinks outside the repository root are never followed.
+- Sensitive credential files (`.env`, `*.pem`, `*.key`, `*.jks`, `.git-credentials`, etc.) are blocked from snippet/Source Viewer access while `.env.example`/sample templates remain inspectable; manifest values and Bearer tokens are redacted.
+- Local browser visualization server binds strictly to `127.0.0.1` (`allow_network=False`), validates loopback `Origin` headers, and passes per-session tokens via URL fragment (`#token=...`) scrubbed immediately from browser history.
 
 ## Documentation
 
-- [Installation Guide](docs/INSTALLATION.md) (core, `[server]`, wheel builds, optional Tauri desktop)
+- [Installation Guide](docs/INSTALLATION.md)
 - [Quickstart Workflow](docs/QUICKSTART.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Security Model](docs/SECURITY.md) & [SECURITY.md](SECURITY.md)
 - [Performance & Scaling](docs/PERFORMANCE.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Release Guide](docs/RELEASE_GUIDE.md) & [CONTRIBUTING.md](CONTRIBUTING.md)
-- Symlinks outside the repository root are never followed.
-- Credential-like files (`.env`, `*.pem`, `*.key`) are never opened; secrets are redacted from manifest values and error messages.
-- Local API binds to `127.0.0.1` with ephemeral ports, per-session random tokens, and WebSocket Origin validation.

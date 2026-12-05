@@ -77,7 +77,7 @@ jobs:
               assert any(m.name.endswith("src/neuroverse/_static/index.html") for m in t.getmembers())
           print("Verified wheel & sdist contents:", whl.name, sdist.name)
           EOF
-      - name: Test isolated core & server wheel installs outside workspace
+      - name: Test isolated core & [viz] wheel installs outside workspace
         run: |
           WHL=$(ls "$PWD"/dist/*.whl)
           REPO="$PWD"
@@ -86,22 +86,27 @@ jobs:
           ./venv_core/bin/pip install "$WHL"
           ./venv_core/bin/neuroverse --help >/dev/null
           ./venv_core/bin/neuroverse version
-          ./venv_core/bin/python - <<'PY'
-          import os, sys, neuroverse
+          ./venv_core/bin/python - "$REPO" <<'PY'
+          import sys
+          from neuroverse import Project
           assert "fastapi" not in sys.modules
           assert "watchdog" not in sys.modules
+          proj = Project(sys.argv[1])
+          res = proj.scan()
+          assert len(proj.graph.nodes) > 0
+          assert len(res.files) > 0
           PY
-          python -m venv venv_server
-          ./venv_server/bin/pip install "${WHL}[server]"
-          ./venv_server/bin/python - "$REPO" <<'PY'
+          python -m venv venv_viz
+          ./venv_viz/bin/pip install "${WHL}[viz]"
+          ./venv_viz/bin/python - "$REPO" <<'PY'
           import sys
-          from neuroverse.cli.app import _resolve_static_dir
-          static_dir = _resolve_static_dir()
+          from neuroverse.viz import resolve_static_dir
+          static_dir = resolve_static_dir()
           assert static_dir is not None and (static_dir / "index.html").is_file(), f"Bad static_dir: {static_dir}"
           assert "site-packages" in str(static_dir), f"Expected site-packages static asset, got {static_dir}"
           from neuroverse.server.app import create_app
           app = create_app(initial_repo=sys.argv[1], static_dir=static_dir)
-          print("Verified isolated server & static discovery:", static_dir, len(app.routes))
+          print("Verified isolated [viz] install & bundled dashboard:", static_dir, len(app.routes))
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -132,7 +137,7 @@ jobs:
         run: npm ci
       - working-directory: desktop
         run: npm install --no-audit --no-fund
-      - run: python -m pip install -e ".[server]"
+      - run: python -m pip install -e ".[viz]"
       - working-directory: desktop
         run: npx tauri build
       - name: Verify generated Windows installer

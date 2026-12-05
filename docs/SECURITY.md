@@ -12,7 +12,7 @@ This document details NEUROVERSE's concrete technical security controls across s
 
 - **Loopback Enforcement**: `run_server` (`src/neuroverse/server/app.py`) restricts binding to `127.0.0.1`, `localhost`, or `::1` unless `allow_network=True` is explicitly supplied programmatically.
 - **Per-Session Token**: Generated via `secrets.token_urlsafe(32)` and verified with constant-time `hmac.compare_digest` (`src/neuroverse/server/auth.py`).
-- **URL Fragment Bootstrap & History Scrubbing**: `neuroverse launch` opens `http://127.0.0.1:<port>/#token=<token>` rather than a `?token=` query parameter, preventing HTTP requests, `Referer` headers, and server logs from receiving the token. The frontend (`frontend/src/api/client.ts`) reads the token into per-tab `sessionStorage` and immediately removes it from the address bar with `window.history.replaceState`.
+- **URL Fragment Bootstrap & History Scrubbing**: `neuroverse visualize` (and `Project.visualize()`) opens `http://127.0.0.1:<port>/#token=<token>` rather than a `?token=` query parameter, preventing HTTP requests, `Referer` headers, and server logs from receiving the token. The frontend (`frontend/src/api/client.ts`) reads the token into per-tab `sessionStorage` and immediately removes it from the address bar with `window.history.replaceState`.
 - **Origin Validation**: All authenticated HTTP endpoints and `/ws` WebSocket connections validate any `Origin` header via `is_allowed_origin`, rejecting cross-origin requests from non-loopback domains (`403` / WebSocket `4401`).
 
 ## 3. Repository Confinement, Symlinks, and Sensitive Files
