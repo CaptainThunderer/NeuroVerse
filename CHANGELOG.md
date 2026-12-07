@@ -3,12 +3,13 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/);
 versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_version`.
 
-## [Unreleased]
+## [1.0.1] - 2026-12-07
 
 ### Documentation & Metadata
-- Redesigned `README.md` for PyPI with badges, structured Python API and CLI references, language-depth table, safety/accuracy boundaries, and full GitHub URLs.
-- Added central `docs/INDEX.md` organizing getting-started, architecture, security, performance, migration, and governance guides.
-- Expanded `pyproject.toml` description, keywords, classifiers, and `[project.urls]` for PyPI discoverability.
+- Redesigned PyPI `README.md` with badges, installation instructions (`neuroverse` and `neuroverse[viz]`), Python API and CLI references, language-depth table, safety/accuracy boundaries, and full GitHub documentation links.
+- Added central documentation index (`docs/INDEX.md`) organizing getting-started, architecture, security, performance, migration, and governance guides.
+- Improved PyPI package description, `[project.urls]` (10 links), keywords, and classifiers in `pyproject.toml`.
+- Documentation accessibility improvements without modifying analysis behavior or Schema `1.1`.
 
 ## [1.0.0] - 2026-12-07
 
