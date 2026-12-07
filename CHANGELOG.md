@@ -3,7 +3,18 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/);
 versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_version`.
 
-## [0.2.0] - Unreleased
+## [1.0.0] - 2026-12-07
+
+### Added (Architecture, Intelligence, Multi-Language & Visualization 2.0)
+- **Workstream A (Core Architecture & Reliability)**: `AnalyzerMetadata`, `depends_on` topological ordering and cycle validation in `AnalyzerRegistry`, cooperative `CancellationToken` / `ScanCancelledError` across `Project.scan()` and `scan_repository()`.
+- **Workstream B (Advanced Static Intelligence)**: `DynamicRelationship` extraction (`dynamic-import`, `reflection`, `getattr-setattr`, `monkey-patch`, `decorator-registration`, `callback-registration`, `container-dispatch`, `di-pattern`, `inheritance-override`) with explicit `confirmed` / `heuristic` / `unresolved` status and explanations; expanded dead-code protections for container dispatch and subclass overrides; `ImpactReport` `affected_functions`, `affected_classes`, `dependency_depths`, and `evidence_summary`.
+- **Workstream C (Scalability & Caching)**: `ScanCache` SQLite incremental fingerprint cache (`incremental_cache`, external `cache_dir` keeping target repos read-only, schema-aware invalidation, WAL + corruption recovery), `large_repo_warning_threshold`, and reproducible 100–20,000-file benchmark (`scripts/benchmark_scale.py`).
+- **Workstream D & E (Multi-Language & Framework Adapters)**: Modular structural adapters (`PolyglotAnalyzer`) for **Java**, **C**, **C++**, and **PHP**; `LanguageStat.analysis_capability` reporting (`full_ast`, `structural`, `manifest_only`, `file_only`) preserving `None` for unsupported metrics; `JsRouteAnalyzer` for **Express.js** and **Next.js** App/Pages routers.
+- **Workstream F (Diagnostics & Optional Security)**: Rule-based AST bug-pattern diagnostics (`NV-BUG-001`–`NV-BUG-005`) and optional offline security analysis (`Project.security_scan()`, `NV-SEC-001`–`NV-SEC-005`) with strict secret redaction.
+- **Workstream G (Visualization 2.0)**: Multi-criteria graph filtering (language, node kind, edge kind, confidence, finding severity) and `/` + `Escape` keyboard navigation.
+- **Documentation**: Added [0.2.0 to 1.0.0 Migration Guide](docs/MIGRATION_0.2_TO_1.0.md).
+
+## [0.2.0] - 2026-12-06
 
 ### Changed (Python-First Architecture & Compatibility)
 - Refocused NEUROVERSE on three clean tiers: **NEUROVERSE CORE** (`pip install neuroverse`), **NEUROVERSE VISION** (`pip install "neuroverse[viz]"` with `[server]` kept as a compatibility alias), and the optional **NEUROVERSE DESKTOP** companion (`desktop/`, with no mandatory Python dependency).

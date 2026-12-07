@@ -12,12 +12,12 @@ Large codebases hide cross-module coupling, unused code, circular imports, misma
 
 ```
 Repository (Read-Only)
-  → Safe Scanner (.gitignore pruning, hashing, symlink/secret protection)
-  → Language & Framework Discovery (Python AST, Tree-sitter JS/TS, manifests)
-  → Dependency & API Analysis (imports, cycles/SCCs, Flask/FastAPI/Django routes, fetch/axios matching)
-  → Static Code Intelligence (call chains, dead code, complexity, hotspots, boundaries, impact)
+  → Safe Scanner (.gitignore pruning, hashing, incremental cache, symlink/secret protection)
+  → Language & Framework Discovery (Python AST, Tree-sitter JS/TS, Java/C/C++/PHP structural adapters, manifests)
+  → Dependency & API Analysis (imports, cycles/SCCs, Flask/FastAPI/Django/Express/Next.js routes, fetch/axios matching)
+  → Static Code Intelligence (call chains, dynamic relationships, dead code, complexity, hotspots, boundaries, impact, diagnostics)
   → Evidence-Backed Architecture Graph (nodes, edges, source references)
-  → Interactive 3D Browser Visualization (optional `neuroverse[viz]` FastAPI + React/Three.js bundle)
+  → Interactive 3D Browser Visualization 2.0 (optional `neuroverse[viz]` FastAPI + React/Three.js bundle)
 ```
 
 ## Installation
@@ -52,9 +52,10 @@ result = project.scan()
 graph = project.graph
 print(f"{len(graph.nodes)} nodes, {len(graph.edges)} edges")
 
-# Static code intelligence & change impact
+# Static code intelligence, change impact & optional offline security checks
 impact = project.impact("src/app.py")
 chain = project.call_chain("handle_request", direction="both", max_depth=4)
+sec_findings = project.security_scan()
 report_md = project.report()
 
 # Launch local loopback (127.0.0.1) browser visualization (requires neuroverse[viz])

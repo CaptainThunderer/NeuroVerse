@@ -1,6 +1,6 @@
 [package]
 name = "neuroverse-desktop"
-version = "0.2.0"
+version = "1.0.0"
 description = "NEUROVERSE — Offline, AI-Free 3D Software Repository Intelligence"
 authors = ["NEUROVERSE Contributors"]
 edition = "2021"

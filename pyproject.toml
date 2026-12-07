@@ -12,7 +12,7 @@ license = { text = "MIT" }
 authors = [{ name = "NEUROVERSE contributors" }]
 keywords = ["static-analysis", "repository", "dependency-graph", "developer-tools"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
