@@ -222,8 +222,7 @@ def run_security_analysis(
                                     "Untrusted YAML input can trigger arbitrary code execution."
                                 ),
                                 remediation=(
-                                    "Use `yaml.safe_load(...)` or pass "
-                                    "`Loader=yaml.SafeLoader`."
+                                    "Use `yaml.safe_load(...)` or pass `Loader=yaml.SafeLoader`."
                                 ),
                             )
                         )
@@ -251,8 +250,7 @@ def run_security_analysis(
                                 "Shell invocation or eval/exec increases command-injection risk."
                             ),
                             why_it_matters=(
-                                "Unvalidated input reaching shell/eval executes "
-                                "arbitrary commands."
+                                "Unvalidated input reaching shell/eval executes arbitrary commands."
                             ),
                             remediation=(
                                 "Pass argument lists with `shell=False` or avoid eval/exec."

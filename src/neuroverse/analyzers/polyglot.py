@@ -136,9 +136,7 @@ class LanguageAdapter(Protocol):
 class JavaAdapter:
     language = "java"
     _PKG = re.compile(r"^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;", re.MULTILINE)
-    _IMP = re.compile(
-        r"^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.*]*)\s*;", re.MULTILINE
-    )
+    _IMP = re.compile(r"^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.*]*)\s*;", re.MULTILINE)
     _CLS = re.compile(
         r"\b(?:public|protected|private|abstract|final|static|\s)*"
         r"(class|interface|enum|record)\s+([A-Za-z_][A-Za-z0-9_]*)"
@@ -534,9 +532,7 @@ class PolyglotAnalyzer(Analyzer):
     def analyze(self, context: AnalyzerContext) -> AnalyzerResult:
         result = AnalyzerResult()
         target_files = [
-            f
-            for f in context.files
-            if f.skipped_reason is None and f.language in ADAPTERS
+            f for f in context.files if f.skipped_reason is None and f.language in ADAPTERS
         ]
         if not target_files:
             return result

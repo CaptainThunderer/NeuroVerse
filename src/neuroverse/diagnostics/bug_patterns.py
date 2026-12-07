@@ -230,8 +230,7 @@ def build_bug_pattern_findings(
                                 detail="identity check (`is`/`is not`) with constant literal",
                                 explanation="`is` checks object identity, not value equality.",
                                 why_it_matters=(
-                                    "String/int interning is implementation-defined "
-                                    "and unreliable."
+                                    "String/int interning is implementation-defined and unreliable."
                                 ),
                                 remediation=(
                                     "Replace `is` / `is not` with `==` / `!=` for value checks."

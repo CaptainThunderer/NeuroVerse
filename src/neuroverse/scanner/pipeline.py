@@ -295,9 +295,7 @@ def scan_repository(
         t0 = time.perf_counter()
         try:
             merged.extend(analyzer.analyze(context))
-            logger.debug(
-                "Analyzer %s completed in %.4fs", analyzer.name, time.perf_counter() - t0
-            )
+            logger.debug("Analyzer %s completed in %.4fs", analyzer.name, time.perf_counter() - t0)
         except Exception as exc:  # one failing analyzer must not abort the whole scan
             logger.exception("Analyzer %s failed", analyzer.name)
             warnings.append(

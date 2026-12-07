@@ -15,6 +15,9 @@ from neuroverse.models.files import FileRole
 from neuroverse.models.routes import RouteDef
 from neuroverse.scanner.paths import read_bytes_safe
 
+_EXPRESS_HINT = re.compile(
+    r"""\b(?:require\s*\(\s*['"]express['"]\s*\)|from\s+['"]express['"]|express\s*\(\s*\)|express\.Router\s*\(\s*\))"""
+)
 _EXPRESS_ROUTE = re.compile(
     r"\b([A-Za-z_$][A-Za-z0-9_$]*)\.(get|post|put|delete|patch|options|head|all)\s*\(\s*"
     r"""['"]([^'"]+)['"]\s*,\s*([^)]+)\)""",
@@ -117,6 +120,9 @@ class JsRouteAnalyzer(Analyzer):
             for m in _EXPRESS_USE.finditer(text):
                 prefixes[m.group(3)] = m.group(2)
 
+            if not _EXPRESS_HINT.search(text):
+                continue
+
             # Strip comments only for Express call scanning? We need string literals for URLs,
             # so scan line-by-line skipping // comments cleanly.
             clean_lines = strip_comments_and_strings(text)
@@ -134,9 +140,7 @@ class JsRouteAnalyzer(Analyzer):
                 norm = normalize_path(full_path)
                 handler_tail = m.group(4).split(",")[-1].strip()
                 handler = (
-                    handler_tail
-                    if re.match(r"^[A-Za-z_$][A-Za-z0-9_$.]*$", handler_tail)
-                    else None
+                    handler_tail if re.match(r"^[A-Za-z_$][A-Za-z0-9_$.]*$", handler_tail) else None
                 )
                 result.routes.append(
                     RouteDef(

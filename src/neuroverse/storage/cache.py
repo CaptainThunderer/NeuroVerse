@@ -122,10 +122,7 @@ class ScanCache:
                 conn.executemany(
                     "INSERT INTO file_fingerprints "
                     "(repo_root, rel_path, size_bytes, mtime_ns, sha256) VALUES (?, ?, ?, ?, ?)",
-                    [
-                        (repo_root, e.path, e.size_bytes, e.mtime_ns, e.sha256)
-                        for e in entries
-                    ],
+                    [(repo_root, e.path, e.size_bytes, e.mtime_ns, e.sha256) for e in entries],
                 )
         except sqlite3.DatabaseError as exc:
             logger.warning("Failed writing scan cache %s (%s).", self.db_path, exc)

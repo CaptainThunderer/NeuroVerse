@@ -211,9 +211,7 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
         if nid in node_map and node_map[nid].kind.value in ("function", "method")
     )
     affected_classes = sorted(
-        nid
-        for nid in affected_all
-        if nid in node_map and node_map[nid].kind.value == "class"
+        nid for nid in affected_all if nid in node_map and node_map[nid].kind.value == "class"
     )
 
     affected_routes: set[str] = set()
