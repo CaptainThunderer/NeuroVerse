@@ -20,6 +20,7 @@ class DiscoveredFile:
     rel_path: str
     abs_path: Path
     size_bytes: int
+    mtime_ns: int = 0
 
 
 @dataclass(slots=True)
@@ -127,11 +128,13 @@ def walk_repository(root: Path, config: ScanConfig, rules: IgnoreRules | None = 
                     )
                     return _finish(result)
                 try:
-                    size = entry.stat(follow_symlinks=False).st_size
+                    st = entry.stat(follow_symlinks=False)
                 except OSError as exc:
                     warn("unreadable-entry", f"Cannot stat file: {exc.strerror or exc}", rel)
                     continue
-                result.files.append(DiscoveredFile(rel, Path(entry.path), size))
+                result.files.append(
+                    DiscoveredFile(rel, Path(entry.path), st.st_size, st.st_mtime_ns)
+                )
             # Sockets, FIFOs and devices are silently ignored.
 
         stack.extend(reversed(subdirs))

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 from neuroverse._version import SCHEMA_VERSION
 from neuroverse.analyzers.api_matching import match_api
@@ -49,6 +50,7 @@ from neuroverse.scanner.gitinfo import read_git_info
 from neuroverse.scanner.ignore import IgnoreRules
 from neuroverse.scanner.paths import read_head, resolve_root, sha256_file
 from neuroverse.scanner.walker import DiscoveredFile, walk_repository
+from neuroverse.storage.cache import CachedFileEntry, ScanCache
 from neuroverse.testing.discovery import discover_tests
 
 logger = logging.getLogger(__name__)
@@ -89,7 +91,10 @@ class CancellationToken:
 
 
 def _describe_file(
-    found: DiscoveredFile, config: ScanConfig, warnings: list[ScanWarning]
+    found: DiscoveredFile,
+    config: ScanConfig,
+    warnings: list[ScanWarning],
+    cached_entry: CachedFileEntry | None = None,
 ) -> FileInfo:
     sensitive = is_sensitive(found.rel_path)
     head: bytes | None = None
@@ -115,6 +120,12 @@ def _describe_file(
                 path=found.rel_path,
             )
         )
+    elif (
+        cached_entry is not None
+        and cached_entry.size_bytes == found.size_bytes
+        and cached_entry.mtime_ns == found.mtime_ns
+    ):
+        sha = cached_entry.sha256
     else:
         try:
             sha = sha256_file(found.abs_path)
@@ -194,13 +205,34 @@ def scan_repository(
     walked = walk_repository(repo_root, config, rules)
     warnings: list[ScanWarning] = list(walked.warnings)
 
+    scan_cache: ScanCache | None = None
+    cached_entries: dict[str, CachedFileEntry] = {}
+    if config.incremental_cache:
+        cache_db = (
+            Path(config.cache_dir) / "scan_cache.db"
+            if config.cache_dir
+            else repo_root / ".neuroverse" / "scan_cache.db"
+        )
+        scan_cache = ScanCache(cache_db)
+        cached_entries = scan_cache.load_fingerprints(str(repo_root))
+
     files: list[FileInfo] = []
     total = len(walked.files)
+    if total >= config.large_repo_warning_threshold:
+        warnings.append(
+            ScanWarning(
+                code="large-repository",
+                message=(
+                    f"Repository has {total} files (>= {config.large_repo_warning_threshold}). "
+                    "Consider configuring extra_excludes or incremental_cache for faster scans."
+                ),
+            )
+        )
     if total >= 32:
 
         def _worker(found: DiscoveredFile) -> tuple[FileInfo, list[ScanWarning]]:
             local_warnings: list[ScanWarning] = []
-            info = _describe_file(found, config, local_warnings)
+            info = _describe_file(found, config, local_warnings, cached_entries.get(found.rel_path))
             return info, local_warnings
 
         workers = min(8, max(2, os.cpu_count() or 4))
@@ -215,12 +247,27 @@ def scan_repository(
                     notify("hash", index, total)
     else:
         for index, found in enumerate(walked.files, start=1):
-            files.append(_describe_file(found, config, warnings))
+            files.append(
+                _describe_file(found, config, warnings, cached_entries.get(found.rel_path))
+            )
             if index % 200 == 0:
                 check_cancelled("hash")
                 notify("hash", index, total)
     check_cancelled("hash")
     notify("hash", total, total)
+
+    if scan_cache is not None:
+        new_entries = [
+            CachedFileEntry(
+                path=found.rel_path,
+                size_bytes=found.size_bytes,
+                mtime_ns=found.mtime_ns,
+                sha256=info.sha256,
+            )
+            for found, info in zip(walked.files, files, strict=True)
+            if info.sha256 is not None
+        ]
+        scan_cache.save_fingerprints(str(repo_root), new_entries)
 
     merged = AnalyzerResult()
     for analyzer in analyzers:

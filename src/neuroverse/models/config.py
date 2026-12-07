@@ -37,3 +37,21 @@ class ScanConfig(NeuroModel):
     module_size_warning_threshold: int = Field(default=400, ge=1)
     layer_order: list[str] = Field(default_factory=list)
     boundary_rules: list[BoundaryRule] = Field(default_factory=list)
+    incremental_cache: bool = Field(
+        default=False,
+        description=(
+            "Reuse cached file fingerprints across scans when cache_dir or .neuroverse is enabled."
+        ),
+    )
+    cache_dir: str | None = Field(
+        default=None,
+        description=(
+            "Optional external directory for incremental scan cache DB "
+            "(keeps target repo untouched)."
+        ),
+    )
+    large_repo_warning_threshold: int = Field(
+        default=10_000,
+        ge=100,
+        description="Emit an actionable warning when scanned file count reaches this threshold.",
+    )
