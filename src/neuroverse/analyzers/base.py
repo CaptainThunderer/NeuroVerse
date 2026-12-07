@@ -17,6 +17,7 @@ from neuroverse.config import ScanConfig
 from neuroverse.models.code import ModuleInfo
 from neuroverse.models.dependencies import DependencyDecl
 from neuroverse.models.files import FileInfo, ScanWarning
+from neuroverse.models.findings import Finding
 from neuroverse.models.routes import ApiBaseUrl, ApiCall, RouteDef
 
 
@@ -29,6 +30,7 @@ class AnalyzerResult:
     routes: list[RouteDef] = field(default_factory=list)
     api_calls: list[ApiCall] = field(default_factory=list)
     api_bases: list[ApiBaseUrl] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
     warnings: list[ScanWarning] = field(default_factory=list)
 
     def extend(self, other: AnalyzerResult) -> None:
@@ -37,6 +39,7 @@ class AnalyzerResult:
         self.routes.extend(other.routes)
         self.api_calls.extend(other.api_calls)
         self.api_bases.extend(other.api_bases)
+        self.findings.extend(other.findings)
         self.warnings.extend(other.warnings)
 
 
@@ -52,6 +55,7 @@ class AnalyzerContext:
     files: tuple[FileInfo, ...]
     config: ScanConfig
     prior: AnalyzerResult | None = None
+    cached_modules: dict[str, tuple[str, ModuleInfo]] | None = None
 
 
 @dataclass(frozen=True, slots=True)

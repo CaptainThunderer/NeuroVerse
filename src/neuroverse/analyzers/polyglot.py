@@ -32,6 +32,55 @@ _CONTROL_KEYWORDS = frozenset(
 )
 
 
+def strip_comments_only(text: str, *, allow_hash_comments: bool = False) -> str:
+    """Replace comments with spaces while preserving string literals and line numbers."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        if allow_hash_comments and ch == "#":
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = text[i]
+                out.append(c)
+                i += 1
+                if c == "\\" and i < n:
+                    out.append(text[i])
+                    i += 1
+                    continue
+                if c == quote:
+                    break
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def strip_comments_and_strings(text: str, *, allow_hash_comments: bool = False) -> str:
     """Replace string literals and comments with spaces while preserving line numbers."""
     out: list[str] = []
@@ -256,11 +305,10 @@ class _CStyleAdapter:
     )
 
     def parse(self, file: FileInfo, text: str) -> ParsedUnit:
+        no_comments = strip_comments_only(text)
         clean = strip_comments_and_strings(text)
-        # Preserve #include lines from raw text because strip_comments preserves non-string text,
-        # except string quotes in #include "..." were blanked; parse includes directly on raw text.
         imports: list[tuple[str, int, bool]] = []
-        for m in self._INC.finditer(text):
+        for m in self._INC.finditer(no_comments):
             if m.group(1):
                 imports.append((m.group(1), _line_number(text, m.start()), True))
             elif m.group(2):
@@ -400,6 +448,7 @@ class PhpAdapter:
     )
 
     def parse(self, file: FileInfo, text: str) -> ParsedUnit:
+        no_comments = strip_comments_only(text, allow_hash_comments=True)
         clean = strip_comments_and_strings(text, allow_hash_comments=True)
         ns_m = self._NS.search(clean)
         ns = ns_m.group(1).replace("\\", ".") if ns_m else ""
@@ -411,7 +460,8 @@ class PhpAdapter:
             for m in self._USE.finditer(clean)
         ]
         imports.extend(
-            (m.group(1), _line_number(text, m.start()), True) for m in self._REQ.finditer(text)
+            (m.group(1), _line_number(no_comments, m.start()), True)
+            for m in self._REQ.finditer(no_comments)
         )
 
         symbols: list[SymbolInfo] = []

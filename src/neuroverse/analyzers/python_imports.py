@@ -11,11 +11,13 @@ import ast
 import logging
 import sys
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import ClassVar
 
 from neuroverse.analyzers.base import Analyzer, AnalyzerContext, AnalyzerResult
+from neuroverse.diagnostics.bug_patterns import analyze_python_ast_bugs
 from neuroverse.models.code import (
     DynamicRelationship,
     ImportInfo,
@@ -27,7 +29,7 @@ from neuroverse.models.code import (
     SymbolKind,
 )
 from neuroverse.models.common import Confidence
-from neuroverse.models.files import ScanWarning
+from neuroverse.models.files import FileRole, ScanWarning
 from neuroverse.redaction import redact_secrets
 from neuroverse.scanner.paths import read_bytes_safe
 
@@ -637,7 +639,7 @@ def _parse_error_text(exc: BaseException) -> str:
 class _Resolver:
     """Resolves raw imports against the set of repository modules."""
 
-    def __init__(self, drafts: list[_ModuleDraft]) -> None:
+    def __init__(self, drafts: Sequence[_ModuleDraft | ModuleInfo]) -> None:
         self.by_path = {d.path: d for d in drafts}
         self.index: dict[str, list[str]] = {}
         for draft in drafts:
@@ -770,9 +772,24 @@ class PythonImportAnalyzer(Analyzer):
             for f in py_files
             if PurePosixPath(f.path).name == "__init__.py"
         }
+        cached_mods = context.cached_modules or {}
+        py_paths = {f.path for f in py_files if f.skipped_reason is None}
+        cached_py_paths = {p for p, (_, m) in cached_mods.items() if m.language == "python"}
+        can_reuse_cached = bool(cached_mods) and py_paths == cached_py_paths
+
         drafts: list[_ModuleDraft] = []
+        reused_modules: list[ModuleInfo] = []
         for file in py_files:
             if file.skipped_reason is not None:
+                continue
+            cached_entry = cached_mods.get(file.path)
+            if (
+                can_reuse_cached
+                and cached_entry is not None
+                and file.sha256 is not None
+                and cached_entry[0] == file.sha256
+            ):
+                reused_modules.append(cached_entry[1])
                 continue
             primary, aliases, is_package = module_names(file.path, package_dirs)
             draft = _ModuleDraft(file.path, primary, aliases, is_package, ParseStatus.PARSED)
@@ -806,6 +823,16 @@ class PythonImportAnalyzer(Analyzer):
             draft.exports = _collect_exports(tree)
             draft.used_names, draft.has_dynamic_dispatch = _collect_used_names(tree, draft.exports)
             draft.dynamic_relationships = _collect_dynamic_relationships(tree, draft.symbols)
+            if (
+                context.config.enable_bug_diagnostics
+                and len(result.findings) < 100
+                and file.role not in (FileRole.TEST, FileRole.GENERATED)
+            ):
+                result.findings.extend(
+                    analyze_python_ast_bugs(
+                        tree, file.path, max_findings=100 - len(result.findings)
+                    )
+                )
             if draft.dynamic_relationships and any(
                 r.kind in ("dynamic-import", "reflection", "getattr-setattr", "monkey-patch")
                 for r in draft.dynamic_relationships
@@ -830,8 +857,9 @@ class PythonImportAnalyzer(Analyzer):
                 draft.entry_reason = "contains an `if __name__ == '__main__'` guard"
             drafts.append(draft)
 
-        resolver = _Resolver(drafts)
+        resolver = _Resolver([*drafts, *reused_modules]) if drafts else None
         for draft in drafts:
+            assert resolver is not None
             imports = [resolver.resolve(draft, raw) for raw in draft.raw_imports]
             result.modules.append(
                 ModuleInfo(
@@ -853,5 +881,6 @@ class PythonImportAnalyzer(Analyzer):
                     dynamic_relationships=draft.dynamic_relationships,
                 )
             )
+        result.modules.extend(reused_modules)
         result.modules.sort(key=lambda m: m.path)
         return result

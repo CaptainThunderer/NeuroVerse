@@ -99,6 +99,142 @@ def _check_block_unreachable(stmts: list[ast.stmt], path: str, out: list[Finding
                 _check_block_unreachable(handler.body, path, out)
 
 
+def analyze_python_ast_bugs(
+    tree: ast.Module, path: str, *, max_findings: int = 100
+) -> list[Finding]:
+    """Run conservative AST bug-pattern diagnostics on an already-parsed Python AST."""
+    findings: list[Finding] = []
+    _check_block_unreachable(tree.body, path, findings)
+
+    with_open_ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if isinstance(item.context_expr, ast.Call):
+                    with_open_ids.add(id(item.context_expr))
+
+    for node in ast.walk(tree):
+        if len(findings) >= max_findings:
+            break
+        if isinstance(node, ast.ExceptHandler):
+            is_bare = node.type is None
+            is_swallow = len(node.body) == 1 and isinstance(node.body[0], ast.Pass)
+            if is_bare or (
+                isinstance(node.type, ast.Name)
+                and node.type.id in ("Exception", "BaseException")
+                and is_swallow
+            ):
+                findings.append(
+                    _make_finding(
+                        "NV-BUG-002",
+                        path,
+                        node.lineno,
+                        f"except:{node.lineno}",
+                        severity=Severity.WARNING,
+                        confidence=Confidence.HIGH if is_bare else Confidence.MEDIUM,
+                        title="Over-broad or silent exception handler",
+                        message=(
+                            f"{path}:{node.lineno} catches "
+                            f"{'all exceptions' if is_bare else 'Exception'} "
+                            f"{'and silently passes' if is_swallow else 'without narrowing'}."
+                        ),
+                        detail="bare except or `except Exception: pass`",
+                        explanation=(
+                            "Broad exception handlers can mask KeyboardInterrupt or real bugs."
+                        ),
+                        why_it_matters=(
+                            "Silent failure hides root causes and complicates debugging."
+                        ),
+                        remediation="Catch specific exception types and log or handle the error.",
+                    )
+                )
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for default in (*node.args.defaults, *node.args.kw_defaults):
+                if isinstance(default, (ast.List, ast.Dict, ast.Set)):
+                    findings.append(
+                        _make_finding(
+                            "NV-BUG-003",
+                            path,
+                            node.lineno,
+                            f"mutable_default:{node.name}",
+                            severity=Severity.WARNING,
+                            confidence=Confidence.HIGH,
+                            title="Mutable default argument in function signature",
+                            message=(
+                                f"`{node.name}` at {path}:{node.lineno} uses a mutable "
+                                f"{type(default).__name__.lower()} literal as a default."
+                            ),
+                            detail=f"mutable default {type(default).__name__} in {node.name}()",
+                            explanation=(
+                                "Python evaluates default arguments once at definition time."
+                            ),
+                            why_it_matters=(
+                                "Mutating the default leaks state across subsequent calls."
+                            ),
+                            remediation=(
+                                "Use `None` as default and initialize inside the function body."
+                            ),
+                        )
+                    )
+                    break
+        elif isinstance(node, ast.Compare):
+            for op, comp in zip(node.ops, node.comparators, strict=False):
+                if (
+                    isinstance(op, (ast.Is, ast.IsNot))
+                    and isinstance(comp, ast.Constant)
+                    and isinstance(comp.value, (str, int, float, bytes))
+                    and not isinstance(comp.value, bool)
+                ):
+                    findings.append(
+                        _make_finding(
+                            "NV-BUG-004",
+                            path,
+                            node.lineno,
+                            f"identity_literal:{node.lineno}",
+                            severity=Severity.WARNING,
+                            confidence=Confidence.HIGH,
+                            title="Identity comparison (`is`) against a literal value",
+                            message=(
+                                f"{path}:{node.lineno} compares a value with a literal "
+                                "using `is` / `is not` instead of `==` / `!=`."
+                            ),
+                            detail="identity check (`is`/`is not`) with constant literal",
+                            explanation="`is` checks object identity, not value equality.",
+                            why_it_matters=(
+                                "String/int interning is implementation-defined and unreliable."
+                            ),
+                            remediation=(
+                                "Replace `is` / `is not` with `==` / `!=` for value checks."
+                            ),
+                        )
+                    )
+        elif (
+            isinstance(node, ast.Call)
+            and id(node) not in with_open_ids
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "open"
+        ):
+            findings.append(
+                _make_finding(
+                    "NV-BUG-005",
+                    path,
+                    node.lineno,
+                    f"open_no_with:{node.lineno}",
+                    severity=Severity.INFO,
+                    confidence=Confidence.MEDIUM,
+                    title="File opened without a `with` context manager",
+                    message=f"{path}:{node.lineno} calls `open(...)` outside a `with` block.",
+                    detail="`open(...)` not directly managed by `with` statement",
+                    explanation=(
+                        "Without `with`, file handles wait for garbage collection or leak on error."
+                    ),
+                    why_it_matters="Leaked descriptors can exhaust OS handles on Windows.",
+                    remediation="Wrap `open(...)` in `with open(...) as handle:`.",
+                )
+            )
+    return findings
+
+
 def build_bug_pattern_findings(
     root: Path,
     files: Sequence[FileInfo],
@@ -129,141 +265,8 @@ def build_bug_pattern_findings(
         except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
             continue
 
-        _check_block_unreachable(tree.body, mod.path, findings)
-
-        with_open_ids: set[int] = set()
-        for node in ast.walk(tree):
-            if len(findings) >= max_findings:
-                break
-            if isinstance(node, (ast.With, ast.AsyncWith)):
-                for item in node.items:
-                    if isinstance(item.context_expr, ast.Call):
-                        with_open_ids.add(id(item.context_expr))
-
-        for node in ast.walk(tree):
-            if len(findings) >= max_findings:
-                break
-            if isinstance(node, ast.ExceptHandler):
-                is_bare = node.type is None
-                is_swallow = len(node.body) == 1 and isinstance(node.body[0], ast.Pass)
-                if is_bare or (
-                    isinstance(node.type, ast.Name)
-                    and node.type.id in ("Exception", "BaseException")
-                    and is_swallow
-                ):
-                    findings.append(
-                        _make_finding(
-                            "NV-BUG-002",
-                            mod.path,
-                            node.lineno,
-                            f"except:{node.lineno}",
-                            severity=Severity.WARNING,
-                            confidence=Confidence.HIGH if is_bare else Confidence.MEDIUM,
-                            title="Over-broad or silent exception handler",
-                            message=(
-                                f"{mod.path}:{node.lineno} catches "
-                                f"{'all exceptions' if is_bare else 'Exception'} "
-                                f"{'and silently passes' if is_swallow else 'without narrowing'}."
-                            ),
-                            detail="bare except or `except Exception: pass`",
-                            explanation=(
-                                "Broad exception handlers can mask KeyboardInterrupt or real bugs."
-                            ),
-                            why_it_matters=(
-                                "Silent failure hides root causes and complicates debugging."
-                            ),
-                            remediation=(
-                                "Catch specific exception types and log or handle the error."
-                            ),
-                        )
-                    )
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for default in (*node.args.defaults, *node.args.kw_defaults):
-                    if isinstance(default, (ast.List, ast.Dict, ast.Set)):
-                        findings.append(
-                            _make_finding(
-                                "NV-BUG-003",
-                                mod.path,
-                                node.lineno,
-                                f"mutable_default:{node.name}",
-                                severity=Severity.WARNING,
-                                confidence=Confidence.HIGH,
-                                title="Mutable default argument in function signature",
-                                message=(
-                                    f"`{node.name}` at {mod.path}:{node.lineno} uses a mutable "
-                                    f"{type(default).__name__.lower()} literal as a default."
-                                ),
-                                detail=f"mutable default {type(default).__name__} in {node.name}()",
-                                explanation=(
-                                    "Python evaluates default arguments once at definition time."
-                                ),
-                                why_it_matters=(
-                                    "Mutating the default leaks state across subsequent calls."
-                                ),
-                                remediation=(
-                                    "Use `None` as default and initialize inside the function body."
-                                ),
-                            )
-                        )
-                        break
-            elif isinstance(node, ast.Compare):
-                for op, comp in zip(node.ops, node.comparators, strict=False):
-                    if (
-                        isinstance(op, (ast.Is, ast.IsNot))
-                        and isinstance(comp, ast.Constant)
-                        and isinstance(comp.value, (str, int, float, bytes))
-                        and not isinstance(comp.value, bool)
-                    ):
-                        findings.append(
-                            _make_finding(
-                                "NV-BUG-004",
-                                mod.path,
-                                node.lineno,
-                                f"identity_literal:{node.lineno}",
-                                severity=Severity.WARNING,
-                                confidence=Confidence.HIGH,
-                                title="Identity comparison (`is`) against a literal value",
-                                message=(
-                                    f"{mod.path}:{node.lineno} compares a value with a literal "
-                                    "using `is` / `is not` instead of `==` / `!=`."
-                                ),
-                                detail="identity check (`is`/`is not`) with constant literal",
-                                explanation="`is` checks object identity, not value equality.",
-                                why_it_matters=(
-                                    "String/int interning is implementation-defined and unreliable."
-                                ),
-                                remediation=(
-                                    "Replace `is` / `is not` with `==` / `!=` for value checks."
-                                ),
-                            )
-                        )
-            elif (
-                isinstance(node, ast.Call)
-                and id(node) not in with_open_ids
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "open"
-            ):
-                findings.append(
-                    _make_finding(
-                        "NV-BUG-005",
-                        mod.path,
-                        node.lineno,
-                        f"open_no_with:{node.lineno}",
-                        severity=Severity.INFO,
-                        confidence=Confidence.MEDIUM,
-                        title="File opened without a `with` context manager",
-                        message=(
-                            f"{mod.path}:{node.lineno} calls `open(...)` outside a `with` block."
-                        ),
-                        detail="`open(...)` not directly managed by `with` statement",
-                        explanation=(
-                            "Without `with`, file handles wait for garbage collection "
-                            "or leak on error."
-                        ),
-                        why_it_matters="Leaked descriptors can exhaust OS handles on Windows.",
-                        remediation="Wrap `open(...)` in `with open(...) as handle:`.",
-                    )
-                )
+        remaining = max_findings - len(findings)
+        findings.extend(analyze_python_ast_bugs(tree, mod.path, max_findings=remaining))
 
     findings.sort(
         key=lambda f: (f.rule_id or "", f.evidence[0].path or "", f.evidence[0].line or 0)

@@ -34,7 +34,7 @@ from neuroverse.intelligence.dependencies import (
 )
 from neuroverse.intelligence.features import discover_features
 from neuroverse.intelligence.hotspots import compute_hotspots
-from neuroverse.models.code import ParseStatus
+from neuroverse.models.code import ModuleInfo, ParseStatus
 from neuroverse.models.files import FileInfo, LanguageStat, ScanWarning
 from neuroverse.models.intelligence import ArchitectureIntelligence, StaticAnalysisReport
 from neuroverse.models.result import RepositoryInfo, ScanResult, ScanStats
@@ -225,6 +225,7 @@ def scan_repository(
 
     scan_cache: ScanCache | None = None
     cached_entries: dict[str, CachedFileEntry] = {}
+    cached_modules: dict[str, tuple[str, ModuleInfo]] = {}
     if config.incremental_cache:
         cache_db = (
             Path(config.cache_dir) / "scan_cache.db"
@@ -233,6 +234,7 @@ def scan_repository(
         )
         scan_cache = ScanCache(cache_db)
         cached_entries = scan_cache.load_fingerprints(str(repo_root))
+        cached_modules = scan_cache.load_modules(str(repo_root))
 
     files: list[FileInfo] = []
     total = len(walked.files)
@@ -291,7 +293,13 @@ def scan_repository(
     for analyzer in analyzers:
         check_cancelled(f"analyze:{analyzer.name}")
         notify(f"analyze:{analyzer.name}")
-        context = AnalyzerContext(root=repo_root, files=tuple(files), config=config, prior=merged)
+        context = AnalyzerContext(
+            root=repo_root,
+            files=tuple(files),
+            config=config,
+            prior=merged,
+            cached_modules=cached_modules or None,
+        )
         t0 = time.perf_counter()
         try:
             merged.extend(analyzer.analyze(context))
@@ -306,6 +314,13 @@ def scan_repository(
             )
     warnings.extend(merged.warnings)
 
+    if scan_cache is not None:
+        sha_by_path = {f.path: f.sha256 for f in files if f.sha256 is not None}
+        to_cache = [
+            (m.path, sha_by_path[m.path], m) for m in merged.modules if m.path in sha_by_path
+        ]
+        scan_cache.save_modules(str(repo_root), to_cache)
+
     frameworks = detect_frameworks(merged.dependencies, merged.modules)
     api = ApiIntelligence(
         routes=sorted(merged.routes, key=lambda r: r.id),
@@ -318,11 +333,15 @@ def scan_repository(
     cycles, undeclared_imports, unresolved_imports, dep_findings = analyze_dependencies(
         merged.modules, merged.dependencies
     )
-    findings = (
-        build_api_findings(api)
-        + dep_findings
-        + build_bug_pattern_findings(repo_root, files, merged.modules, config)
+    bug_findings = (
+        sorted(
+            merged.findings,
+            key=lambda f: (f.rule_id or "", f.evidence[0].path or "", f.evidence[0].line or 0),
+        )
+        if any(a.name == "python-imports" for a in analyzers)
+        else build_bug_pattern_findings(repo_root, files, merged.modules, config)
     )
+    findings = build_api_findings(api) + dep_findings + bug_findings
     if config.enable_security_scan:
         findings.extend(run_security_analysis(repo_root, files, merged.modules, config))
     test_suites = discover_tests(files, merged.modules, merged.dependencies)
@@ -352,14 +371,12 @@ def scan_repository(
     complexity_metrics = analyze_complexity(merged.modules, config)
     hotspots = compute_hotspots(merged.modules, graph, complexity_metrics, sccs)
     boundary_violations = analyze_boundaries(files, merged.modules, graph, features, config)
+    entry_paths = {m.path for m in merged.modules if m.is_entry_point}
     entry_callers = [
         n.id
         for n in graph.nodes
         if n.kind.value in ("route", "function", "method")
-        and (
-            n.kind.value == "route"
-            or (n.path in {m.path for m in merged.modules if m.is_entry_point})
-        )
+        and (n.kind.value == "route" or n.path in entry_paths)
     ][:60]
     static_analysis = StaticAnalysisReport(
         sccs=sccs,

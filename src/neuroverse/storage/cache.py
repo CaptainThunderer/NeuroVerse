@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from neuroverse._version import SCHEMA_VERSION
+from neuroverse.models.code import ModuleInfo
 
 logger = logging.getLogger(__name__)
 
-CACHE_FORMAT_VERSION = f"{SCHEMA_VERSION}:cache-v1"
+CACHE_FORMAT_VERSION = f"{SCHEMA_VERSION}:cache-v2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +59,13 @@ class ScanCache:
                 sha256 TEXT NOT NULL,
                 PRIMARY KEY (repo_root, rel_path)
             );
+            CREATE TABLE IF NOT EXISTS module_cache (
+                repo_root TEXT NOT NULL,
+                rel_path TEXT NOT NULL,
+                sha256 TEXT NOT NULL,
+                module_json TEXT NOT NULL,
+                PRIMARY KEY (repo_root, rel_path)
+            );
             """
         )
 
@@ -70,6 +78,7 @@ class ScanCache:
                 ).fetchone()
                 if row is None or row["value"] != CACHE_FORMAT_VERSION:
                     conn.execute("DELETE FROM file_fingerprints")
+                    conn.execute("DELETE FROM module_cache")
                     conn.execute(
                         "INSERT OR REPLACE INTO cache_meta (key, value) "
                         "VALUES ('format_version', ?)",
@@ -126,4 +135,38 @@ class ScanCache:
                 )
         except sqlite3.DatabaseError as exc:
             logger.warning("Failed writing scan cache %s (%s).", self.db_path, exc)
+            self._recover_corrupted_db()
+
+    def load_modules(self, repo_root: str) -> dict[str, tuple[str, ModuleInfo]]:
+        """Load cached ``(sha256, ModuleInfo)`` pairs for ``repo_root``."""
+        try:
+            with contextlib.closing(self._connect()) as conn:
+                rows = conn.execute(
+                    "SELECT rel_path, sha256, module_json FROM module_cache WHERE repo_root = ?",
+                    (repo_root,),
+                ).fetchall()
+            out: dict[str, tuple[str, ModuleInfo]] = {}
+            for r in rows:
+                out[str(r["rel_path"])] = (
+                    str(r["sha256"]),
+                    ModuleInfo.model_validate_json(str(r["module_json"])),
+                )
+            return out
+        except Exception as exc:
+            logger.warning("Failed reading module cache %s (%s); recovering.", self.db_path, exc)
+            self._recover_corrupted_db()
+            return {}
+
+    def save_modules(self, repo_root: str, modules: list[tuple[str, str, ModuleInfo]]) -> None:
+        """Atomically replace cached modules for ``repo_root``."""
+        try:
+            with contextlib.closing(self._connect()) as conn, conn:
+                conn.execute("DELETE FROM module_cache WHERE repo_root = ?", (repo_root,))
+                conn.executemany(
+                    "INSERT INTO module_cache (repo_root, rel_path, sha256, module_json) "
+                    "VALUES (?, ?, ?, ?)",
+                    [(repo_root, path, sha, mod.model_dump_json()) for path, sha, mod in modules],
+                )
+        except sqlite3.DatabaseError as exc:
+            logger.warning("Failed writing module cache %s (%s).", self.db_path, exc)
             self._recover_corrupted_db()
