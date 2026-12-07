@@ -150,6 +150,21 @@ def _describe_file(
     )
 
 
+_CAPABILITIES: dict[str, str] = {
+    "python": "full_ast",
+    "javascript": "full_ast",
+    "typescript": "full_ast",
+    "java": "structural",
+    "c": "structural",
+    "cpp": "structural",
+    "php": "structural",
+    "json": "manifest_only",
+    "yaml": "manifest_only",
+    "toml": "manifest_only",
+    "ini": "manifest_only",
+}
+
+
 def _language_stats(files: list[FileInfo]) -> list[LanguageStat]:
     counts: Counter[str] = Counter()
     sizes: Counter[str] = Counter()
@@ -163,6 +178,7 @@ def _language_stats(files: list[FileInfo]) -> list[LanguageStat]:
             category=LANGUAGE_CATEGORIES[lang],
             file_count=counts[lang],
             size_bytes=sizes[lang],
+            analysis_capability=_CAPABILITIES.get(lang, "file_only"),
         )
         for lang in counts
     ]

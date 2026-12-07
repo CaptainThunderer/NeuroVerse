@@ -56,6 +56,12 @@ class LanguageStat(NeuroModel):
     category: LanguageCategory
     file_count: int = Field(ge=0)
     size_bytes: int = Field(ge=0)
+    analysis_capability: str = Field(
+        default="file_only",
+        description=(
+            "Implemented analysis depth: full_ast, structural, manifest_only, or file_only."
+        ),
+    )
 
 
 class ScanWarning(NeuroModel):

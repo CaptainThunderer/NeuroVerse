@@ -74,7 +74,15 @@ def test_default_registry_metadata_and_order() -> None:
     registry = default_registry()
     enabled = registry.enabled()
     names = [a.name for a in enabled]
-    assert names == ["manifests", "python-imports", "python-routes", "js-ts-ast", "js-api"]
+    assert names == [
+        "manifests",
+        "python-imports",
+        "python-routes",
+        "js-ts-ast",
+        "polyglot-structural",
+        "js-api",
+        "js-routes",
+    ]
     routes_meta = next(a.metadata() for a in enabled if a.name == "python-routes")
     assert routes_meta.depends_on == ("python-imports",)
     assert "routes" in routes_meta.capabilities

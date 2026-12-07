@@ -7,7 +7,9 @@ from collections.abc import Iterable
 from neuroverse.analyzers.base import Analyzer
 from neuroverse.analyzers.js_api import JsApiAnalyzer
 from neuroverse.analyzers.manifests import ManifestAnalyzer
+from neuroverse.analyzers.polyglot import PolyglotAnalyzer
 from neuroverse.analyzers.python_imports import PythonImportAnalyzer
+from neuroverse.analyzers.routes_js import JsRouteAnalyzer
 from neuroverse.analyzers.routes_python import PythonRouteAnalyzer
 from neuroverse.analyzers.tree_sitter_js import JsTsAnalyzer
 from neuroverse.errors import ConfigurationError
@@ -106,6 +108,8 @@ def default_registry() -> AnalyzerRegistry:
             PythonImportAnalyzer(),
             PythonRouteAnalyzer(),
             JsTsAnalyzer(),
+            PolyglotAnalyzer(),
             JsApiAnalyzer(),
+            JsRouteAnalyzer(),
         ]
     )
