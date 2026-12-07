@@ -75,6 +75,13 @@ class Project:
         """Run a scan and return all evidence-backed diagnostic findings."""
         return self.scan(progress=progress).findings
 
+    def security_scan(self) -> list[Finding]:
+        """Run optional offline security-pattern analysis (separate from core scan)."""
+        from neuroverse.diagnostics.security import run_security_analysis
+
+        res = self._ensure_scan()
+        return run_security_analysis(self.root, res.files, res.modules, self.config)
+
     def routes(self) -> ApiIntelligence:
         """Return discovered backend routes, frontend API calls, and matches."""
         return self._ensure_scan().api

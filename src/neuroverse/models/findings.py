@@ -26,6 +26,8 @@ class FindingKind(StrEnum):
     UNRESOLVED_IMPORT = "unresolved-import"
     UNDECLARED_DEPENDENCY = "undeclared-dependency"
     MISSING_DEPENDENCY = "missing-dependency"
+    BUG_PATTERN = "bug-pattern"
+    SECURITY_PATTERN = "security-pattern"
 
 
 class Finding(NeuroModel):
@@ -39,3 +41,7 @@ class Finding(NeuroModel):
     confidence: Confidence
     node_ids: list[str] = Field(default_factory=list, description="Affected graph nodes.")
     evidence: list[Evidence] = Field(min_length=1)
+    rule_id: str | None = None
+    explanation: str | None = None
+    why_it_matters: str | None = None
+    remediation: str | None = None

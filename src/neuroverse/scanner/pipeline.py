@@ -19,6 +19,8 @@ from neuroverse.analyzers.base import AnalyzerContext, AnalyzerResult
 from neuroverse.analyzers.registry import AnalyzerRegistry, default_registry
 from neuroverse.config import ScanConfig
 from neuroverse.diagnostics.api_findings import build_api_findings
+from neuroverse.diagnostics.bug_patterns import build_bug_pattern_findings
+from neuroverse.diagnostics.security import run_security_analysis
 from neuroverse.errors import ScanCancelledError
 from neuroverse.graph.builder import build_graph
 from neuroverse.graph.serialization import generator_info
@@ -318,7 +320,13 @@ def scan_repository(
     cycles, undeclared_imports, unresolved_imports, dep_findings = analyze_dependencies(
         merged.modules, merged.dependencies
     )
-    findings = build_api_findings(api) + dep_findings
+    findings = (
+        build_api_findings(api)
+        + dep_findings
+        + build_bug_pattern_findings(repo_root, files, merged.modules, config)
+    )
+    if config.enable_security_scan:
+        findings.extend(run_security_analysis(repo_root, files, merged.modules, config))
     test_suites = discover_tests(files, merged.modules, merged.dependencies)
     features = discover_features(files, merged.modules, api, findings, test_suites)
     architecture = ArchitectureIntelligence(

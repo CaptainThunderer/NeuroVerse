@@ -55,3 +55,11 @@ class ScanConfig(NeuroModel):
         ge=100,
         description="Emit an actionable warning when scanned file count reaches this threshold.",
     )
+    enable_bug_diagnostics: bool = Field(
+        default=True,
+        description="Run rule-based static bug-pattern diagnostics on parsed modules.",
+    )
+    enable_security_scan: bool = Field(
+        default=False,
+        description="Run optional offline security-pattern analysis (disabled by default).",
+    )
