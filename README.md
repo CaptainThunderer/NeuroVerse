@@ -83,9 +83,10 @@ neuroverse version
 
 ## Supported Languages & Frameworks
 
-- **Code & AST / Tree-sitter Analysis:** Python, JavaScript, TypeScript, JSX, TSX
-- **Manifest & Web/Config Discovery:** `pyproject.toml`, `requirements*.txt`, `package.json`, JSON, YAML, HTML, CSS, Markdown
-- **Framework & API Route Discovery:** Flask (blueprints & decorators), FastAPI (`APIRouter`, nested routers), Django (`urlpatterns`, `include`, `re_path`), and JS/TS frontend clients (`fetch`, `axios`)
+- **Full AST Analysis (`full_ast`):** Python (`ast`), JavaScript, TypeScript, JSX, TSX (`tree-sitter`)
+- **Structural Analysis (`structural`):** Java, C, C++, PHP (comment/string-aware structural parsing; unsupported full-AST complexity metrics remain `None`)
+- **Manifest & File Classification (`manifest_only` / `file_only`):** `pyproject.toml`, `requirements*.txt`, `package.json`, JSON, YAML, TOML, INI, HTML, CSS, Markdown
+- **Framework & API Route Discovery:** Flask, FastAPI, Django, Express.js, Next.js (App & Pages Routers), and JS/TS frontend clients (`fetch`, `axios`)
 
 ## Static Analysis Capabilities
 
@@ -101,8 +102,10 @@ neuroverse version
 ## Limitations & Accuracy Boundaries
 
 - Static analysis never executes scanned repository code; dynamic dispatch, runtime monkey-patching, or reflection calls are flagged conservatively as heuristic or unresolved rather than fabricated as confirmed edges.
+- Built-in security diagnostics (`Project.security_scan()`, `NV-SEC-001`–`NV-SEC-005`) are conservative offline pattern checks and are not a substitute for dedicated SAST/penetration testing.
+- Optional Tauri desktop companion (`desktop/`) targets Windows only; macOS and Linux desktop builds are not supported in 1.0.0.
 - Repository `health` remains `unknown` / `not_tested` for runtime dimensions until tests are explicitly authorized (`--yes` / `authorized=True`).
-- On repositories exceeding `10,000` dense modules, deep static intelligence passes scale nonlinearly; use `--exclude` or `ScanConfig(max_files=...)`.
+- On repositories exceeding `10,000` dense modules, enable `ScanConfig(incremental_cache=True, cache_dir=...)` or `--exclude` for faster repeat scans.
 
 ## Bundled Examples
 
@@ -125,5 +128,6 @@ Explore ready-made sample repositories under `examples/`:
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Security Model](docs/SECURITY.md) & [SECURITY.md](SECURITY.md)
 - [Performance & Scaling](docs/PERFORMANCE.md)
+- [Migration Guide (0.2.0 to 1.0.0)](docs/MIGRATION_0.2_TO_1.0.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Release Guide](docs/RELEASE_GUIDE.md) & [CONTRIBUTING.md](CONTRIBUTING.md)
