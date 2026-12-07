@@ -27,6 +27,15 @@ export interface ProgressiveView {
 const SYMBOL_KINDS = new Set<GraphNode["kind"]>(["class", "function", "method", "api_call"]);
 const DEP_KINDS = new Set<GraphNode["kind"]>(["dependency", "external_package"]);
 
+export interface GraphFilters {
+  language?: string;
+  nodeKind?: string;
+  edgeKind?: string;
+  confidence?: string;
+  severity?: string;
+  severityNodeIds?: Set<string>;
+}
+
 export function computeProgressiveView(
   graph: ArchitectureGraph,
   options: {
@@ -36,9 +45,18 @@ export function computeProgressiveView(
     isolateSelected: boolean;
     hopDepth: 1 | 2;
     searchQuery: string;
+    filters?: GraphFilters;
   }
 ): ProgressiveView {
-  const { expandedIds, focusScopeId, selectedNodeId, isolateSelected, hopDepth, searchQuery } = options;
+  const {
+    expandedIds,
+    focusScopeId,
+    selectedNodeId,
+    isolateSelected,
+    hopDepth,
+    searchQuery,
+    filters,
+  } = options;
   const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
 
   // Build containment tree
@@ -238,8 +256,25 @@ export function computeProgressiveView(
     }
   }
 
+  const hasNodeFilter = Boolean(
+    filters?.language || filters?.nodeKind || (filters?.severity && filters?.severityNodeIds)
+  );
+  const matchesFilter = (n: GraphNode): boolean => {
+    if (n.id === "repo" || n.id.startsWith("__group__:")) return true;
+    if (filters?.nodeKind && n.kind !== filters.nodeKind) return false;
+    if (filters?.language) {
+      const lang = typeof n.attributes?.language === "string" ? n.attributes.language : "";
+      if (lang && lang !== filters.language) return false;
+      if (!lang && (n.kind === "file" || n.kind === "module")) return false;
+    }
+    if (filters?.severity && filters?.severityNodeIds) {
+      if (!filters.severityNodeIds.has(n.id)) return false;
+    }
+    return true;
+  };
+
   const visibleNodes: GraphNode[] = [
-    ...graph.nodes.filter((n) => finalNodeIds.has(n.id)),
+    ...graph.nodes.filter((n) => finalNodeIds.has(n.id) && (!hasNodeFilter || matchesFilter(n))),
     ...(isolateSelected ? [] : virtualNodes),
   ];
   const visibleNodeSet = new Set(visibleNodes.map((n) => n.id));
@@ -289,6 +324,8 @@ export function computeProgressiveView(
   const buckets = new Map<string, { source: string; target: string; edges: GraphEdge[] }>();
   for (const e of graph.edges) {
     if (e.kind === "contains") continue;
+    if (filters?.edgeKind && e.kind !== filters.edgeKind) continue;
+    if (filters?.confidence && e.confidence !== filters.confidence) continue;
     const repSrc = rawToRepresentative.get(e.source);
     const repTgt = rawToRepresentative.get(e.target);
     if (!repSrc || !repTgt || repSrc === repTgt) continue;

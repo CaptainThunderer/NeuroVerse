@@ -89,6 +89,10 @@ export interface Finding {
   confidence: "high" | "medium" | "low";
   node_ids: string[];
   evidence: Evidence[];
+  rule_id?: string | null;
+  explanation?: string | null;
+  why_it_matters?: string | null;
+  remediation?: string | null;
 }
 
 export interface FeatureCluster {

@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   FileText,
+  Filter,
   FolderOpen,
   Globe,
   Layers,
@@ -85,6 +86,13 @@ export function App() {
   const reportAbortRef = useRef<AbortController | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [languageFilter, setLanguageFilter] = useState("");
+  const [nodeKindFilter, setNodeKindFilter] = useState("");
+  const [edgeKindFilter, setEdgeKindFilter] = useState("");
+  const [confidenceFilter, setConfidenceFilter] = useState("");
+  const [severityFilter, setSeverityFilter] = useState("");
   const [showTests, setShowTests] = useState(false);
   const [intelligenceOpen, setIntelligenceOpen] = useState(false);
   const [intelligenceTab, setIntelligenceTab] = useState<IntelligenceTab>("call_chains");
@@ -387,6 +395,29 @@ export function App() {
 
   const focusScopeId = breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1].id : null;
 
+  const availableLanguages = useMemo(
+    () => (scan ? scan.languages.map((l) => l.language).sort() : []),
+    [scan]
+  );
+
+  const severityNodeIds = useMemo(() => {
+    if (!scan || !severityFilter) return undefined;
+    const ids = new Set<string>();
+    for (const f of scan.findings) {
+      if (f.severity === severityFilter) {
+        for (const nid of f.node_ids) ids.add(nid);
+      }
+    }
+    return ids;
+  }, [scan, severityFilter]);
+
+  const activeFilterCount =
+    (languageFilter ? 1 : 0) +
+    (nodeKindFilter ? 1 : 0) +
+    (edgeKindFilter ? 1 : 0) +
+    (confidenceFilter ? 1 : 0) +
+    (severityFilter ? 1 : 0);
+
   const progressiveView = useMemo(() => {
     if (!scan) return null;
     return computeProgressiveView(scan.graph, {
@@ -396,8 +427,46 @@ export function App() {
       isolateSelected,
       hopDepth,
       searchQuery,
+      filters: {
+        language: languageFilter || undefined,
+        nodeKind: nodeKindFilter || undefined,
+        edgeKind: edgeKindFilter || undefined,
+        confidence: confidenceFilter || undefined,
+        severity: severityFilter || undefined,
+        severityNodeIds,
+      },
     });
-  }, [scan, expandedIds, focusScopeId, selectedNode?.id, isolateSelected, hopDepth, searchQuery]);
+  }, [
+    scan,
+    expandedIds,
+    focusScopeId,
+    selectedNode?.id,
+    isolateSelected,
+    hopDepth,
+    searchQuery,
+    languageFilter,
+    nodeKindFilter,
+    edgeKindFilter,
+    confidenceFilter,
+    severityFilter,
+    severityNodeIds,
+  ]);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+      if (e.key === "/" && !inInput) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "Escape" && !inInput && selectedNode) {
+        setSelectedNode(null);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, [selectedNode]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {
@@ -650,10 +719,11 @@ export function App() {
               <div className="flex items-center gap-1.5 bg-slate-950/75 border border-slate-700/80 rounded-xl px-2 py-1">
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <input
+                  ref={searchInputRef}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleSearchFocus()}
-                  placeholder="Locate node..."
+                  placeholder="Locate node (/)..."
                   aria-label="Locate node"
                   className="bg-transparent text-xs text-slate-100 w-24 lg:w-28 xl:w-36 focus:outline-none"
                 />
@@ -667,6 +737,19 @@ export function App() {
                   </button>
                 )}
               </div>
+
+              <button
+                onClick={() => setFiltersOpen((o) => !o)}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-1 shrink-0 transition ${
+                  filtersOpen || activeFilterCount > 0
+                    ? "bg-cyan-500/25 border-cyan-400/60 text-cyan-100"
+                    : "bg-slate-900/85 hover:bg-slate-800 border-slate-700 text-slate-200"
+                }`}
+                title="Toggle Graph Filters"
+              >
+                <Filter className="w-3.5 h-3.5 text-cyan-300" />
+                Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+              </button>
 
               <button
                 onClick={() => setIntelligenceOpen((o) => !o)}
@@ -731,6 +814,93 @@ export function App() {
             </div>
           )}
         </header>
+
+        {/* Visualization 2.0 Graph Filter Strip */}
+        {scan && filtersOpen && (
+          <div className="hud-glass pointer-events-auto self-center rounded-xl px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
+            <select
+              aria-label="Filter by language"
+              value={languageFilter}
+              onChange={(e) => setLanguageFilter(e.target.value)}
+              className="bg-slate-950/85 border border-slate-700 rounded-lg px-2 py-1 text-slate-200"
+            >
+              <option value="">All Languages</option>
+              {availableLanguages.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by node type"
+              value={nodeKindFilter}
+              onChange={(e) => setNodeKindFilter(e.target.value)}
+              className="bg-slate-950/85 border border-slate-700 rounded-lg px-2 py-1 text-slate-200"
+            >
+              <option value="">All Node Types</option>
+              <option value="directory">Directory</option>
+              <option value="file">File</option>
+              <option value="module">Module</option>
+              <option value="class">Class</option>
+              <option value="function">Function</option>
+              <option value="method">Method</option>
+              <option value="route">Route</option>
+              <option value="api_call">API Call</option>
+              <option value="dependency">Dependency</option>
+              <option value="framework">Framework</option>
+            </select>
+            <select
+              aria-label="Filter by edge type"
+              value={edgeKindFilter}
+              onChange={(e) => setEdgeKindFilter(e.target.value)}
+              className="bg-slate-950/85 border border-slate-700 rounded-lg px-2 py-1 text-slate-200"
+            >
+              <option value="">All Edge Types</option>
+              <option value="imports">Imports</option>
+              <option value="calls">Calls</option>
+              <option value="inherits">Inherits</option>
+              <option value="defines_route">Defines Route</option>
+              <option value="calls_api">Calls API</option>
+              <option value="depends_on">Depends On</option>
+            </select>
+            <select
+              aria-label="Filter by edge confidence"
+              value={confidenceFilter}
+              onChange={(e) => setConfidenceFilter(e.target.value)}
+              className="bg-slate-950/85 border border-slate-700 rounded-lg px-2 py-1 text-slate-200"
+            >
+              <option value="">Any Confidence</option>
+              <option value="high">High Confidence</option>
+              <option value="medium">Medium Confidence</option>
+              <option value="low">Low Confidence</option>
+            </select>
+            <select
+              aria-label="Filter by finding severity"
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value)}
+              className="bg-slate-950/85 border border-slate-700 rounded-lg px-2 py-1 text-slate-200"
+            >
+              <option value="">Any Severity</option>
+              <option value="error">Error Findings</option>
+              <option value="warning">Warning Findings</option>
+              <option value="info">Info Findings</option>
+            </select>
+            {activeFilterCount > 0 && (
+              <button
+                onClick={() => {
+                  setLanguageFilter("");
+                  setNodeKindFilter("");
+                  setEdgeKindFilter("");
+                  setConfidenceFilter("");
+                  setSeverityFilter("");
+                }}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-200"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Live Watch Change Prompt */}
         {filesChangedNotice > 0 && !scanning && (
