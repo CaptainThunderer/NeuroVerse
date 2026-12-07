@@ -1,0 +1,45 @@
+# NEUROVERSE Documentation Index
+
+Central directory for all user, architecture, security, performance, release, and contributor documentation in NEUROVERSE.
+
+---
+
+## Getting Started
+
+- **[Installation Guide](INSTALLATION.md):** Covers installing `neuroverse` (core), `neuroverse[viz]` (with the bundled 3D dashboard), editable source setups, and offline environments.
+- **[Quickstart Guide](QUICKSTART.md):** Walks through scanning a repository with the CLI and Python `Project` API, inspecting findings, and opening the local 3D visualization.
+- **[Troubleshooting Guide](TROUBLESHOOTING.md):** Documents solutions for common environment, missing `[viz]` extras, path validation, and browser startup issues.
+
+---
+
+## Architecture and Engineering
+
+- **[Architecture Overview](ARCHITECTURE.md):** Explains the read-only pipeline, modular `AnalyzerRegistry`, Python AST and Tree-sitter JS/TS parsing, structural language adapters, static intelligence modules, and evidence-backed graph construction.
+
+---
+
+## Security
+
+- **[Security Architecture](SECURITY.md):** Details read-only scanning guarantees, sensitive-file exclusions, credential redaction, symlink/path-traversal resistance, and `127.0.0.1` loopback server authentication.
+- **[Security Policy](../SECURITY.md):** Provides supported version scope and responsible vulnerability disclosure instructions.
+
+---
+
+## Performance
+
+- **[Performance & Scaling Guide](PERFORMANCE.md):** Summarizes synthetic and real-world repository benchmarks, incremental SQLite caching (`ScanCache`), memory behavior, and tuning options for large monorepos.
+
+---
+
+## Migration and Releases
+
+- **[Migration Guide (0.2.0 to 1.0.0)](MIGRATION_0.2_TO_1.0.md):** Explains backward compatibility with Schema `1.1`, additive `Project` API methods (`security_scan()`, `cancel_token`), `ScanConfig` options, and language capability reporting.
+- **[Changelog](../CHANGELOG.md):** Records all notable additions, improvements, and fixes across releases using Keep a Changelog formatting.
+- **[Release Guide](RELEASE_GUIDE.md):** Documents pre-release quality gates, distribution builds, Trusted Publishing verification, and post-release validation steps.
+
+---
+
+## Community and Governance
+
+- **[Contributing Guide](../CONTRIBUTING.md):** Outlines repository layout, local development setup, `ruff` / `mypy` / `pytest` quality gates, and pull request expectations.
+- **[MIT License](../LICENSE):** Full text of the MIT open-source license governing NEUROVERSE.

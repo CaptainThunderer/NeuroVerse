@@ -2,132 +2,222 @@
 
 > **See your code. Understand its connections.**
 
-NEUROVERSE is an offline-first, AI-free **Python library for software repository intelligence, static code analysis, architecture discovery, relationship analysis, and interactive 3D browser visualization**.
+[![PyPI version](https://img.shields.io/pypi/v/neuroverse.svg)](https://pypi.org/project/neuroverse/)
+[![Python versions](https://img.shields.io/pypi/pyversions/neuroverse.svg)](https://pypi.org/project/neuroverse/)
+[![CI](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/LICENSE)
 
-## What Problems NEUROVERSE Solves
+NEUROVERSE is an offline-first, AI-free Python library and CLI for read-only software repository intelligence, static code analysis, architecture and dependency discovery, change-impact simulation, and interactive 3D visualization.
 
-Large codebases hide cross-module coupling, unused code, circular imports, mismatched frontend-to-backend APIs, and risky refactor targets. NEUROVERSE analyzes any repository **read-only and without executing target code** to map its structure, trace real relationships with source evidence, and let you explore the system interactively in a 3D browser workspace.
+---
 
-## Architecture
+## What Is NEUROVERSE?
 
-```
-Repository (Read-Only)
-  → Safe Scanner (.gitignore pruning, hashing, incremental cache, symlink/secret protection)
-  → Language & Framework Discovery (Python AST, Tree-sitter JS/TS, Java/C/C++/PHP structural adapters, manifests)
-  → Dependency & API Analysis (imports, cycles/SCCs, Flask/FastAPI/Django/Express/Next.js routes, fetch/axios matching)
-  → Static Code Intelligence (call chains, dynamic relationship inference, dead code, complexity, hotspots, boundaries, impact, diagnostics)
-  → Evidence-Backed Architecture Graph (nodes, edges, source references)
-  → Interactive 3D Browser Visualization 2.0 (optional `neuroverse[viz]` FastAPI + React/Three.js bundle)
-```
+- **Offline-first & AI-free:** Runs locally with deterministic static analyzers and zero cloud or LLM dependencies.
+- **Read-only during scanning:** Inspects repository files safely without modifying or executing target code.
+- **Python library & CLI:** Use `neuroverse` programmatically via `Project` or from the terminal.
+- **Architecture & dependency discovery:** Maps modules, imports, manifests, backend routes, and frontend API calls into an evidence-backed graph.
+- **Interactive 3D visualization:** Explore software universes locally in the browser with the optional `[viz]` extras.
+
+---
+
+## Why NEUROVERSE?
+
+Growing repositories hide structural risks that slow down engineering teams:
+
+- **Hidden module dependencies** and tightly coupled subsystems.
+- **Circular dependencies** and Strongly Connected Components (SCCs) across packages.
+- **Unused code** (imports, functions, classes, methods, and exports).
+- **Frontend/backend API mismatches** (unmatched `fetch`/`axios` calls, wrong HTTP methods, unreferenced routes).
+- **Complex call chains** spanning handlers, services, and helper modules.
+- **Architecture boundary violations** where layers import private internals.
+- **Risky refactoring** without visibility into direct and transitive change impact.
+
+---
 
 ## Installation
 
-NEUROVERSE requires **Python 3.11+**. End users installing built distributions do **not** need Node.js.
+NEUROVERSE requires **Python 3.11+**. End users installing published distributions do **not** need Node.js.
 
-### Core Python Library & CLI (Minimal, Offline)
+### Core Library & CLI (Minimal, Offline)
 
-```powershell
+```bash
 pip install neuroverse
 ```
 
-Core dependencies: `pydantic`, `typer`, `rich`, `pathspec`, `tree-sitter`, `tree-sitter-javascript`, `tree-sitter-typescript`. Core imports never load FastAPI, Uvicorn, Watchdog, or web server modules.
+Installs the read-only scanner, Python AST & JS/TS Tree-sitter analyzers, structural multi-language adapters, static intelligence engine, and CLI (`pydantic`, `typer`, `rich`, `pathspec`, `tree-sitter`, `tree-sitter-javascript`, `tree-sitter-typescript`). Core imports never load FastAPI, Uvicorn, or Watchdog.
 
-### With Interactive 3D Browser Visualization
+### With Interactive 3D Visualization (`[viz]`)
 
-```powershell
+```bash
 pip install "neuroverse[viz]"
 ```
 
-Includes `fastapi`, `uvicorn`, `watchdog`, and the pre-built Three.js web dashboard (`neuroverse/_static`). See [Installation Guide](docs/INSTALLATION.md) for source/editable and development setups.
+Adds the optional local loopback server and live watcher (`fastapi`, `uvicorn[standard]`, `watchdog`) along with the pre-built React + Three.js dashboard bundled inside the package. (`neuroverse[server]` is retained as a compatibility alias.)
+
+---
+
+## Quickstart
+
+```bash
+pip install "neuroverse[viz]"
+
+# Scan a repository read-only and print summary tables
+neuroverse scan .
+
+# Run full static intelligence (cycles, dead code, hotspots, boundaries, APIs)
+neuroverse analyze .
+
+# Launch the local 127.0.0.1 3D Architecture Universe in your browser (requires [viz])
+neuroverse visualize .
+```
+
+---
 
 ## Python API
 
 ```python
 from neuroverse import Project
 
-project = Project("D:/Coding/MyProject")
+project = Project("./my-project")
 result = project.scan()
 
 # Evidence-backed architecture graph
 graph = project.graph
 print(f"{len(graph.nodes)} nodes, {len(graph.edges)} edges")
 
-# Static code intelligence, change impact & optional offline security checks
+# Transitive change-impact simulation and multi-level call chains
 impact = project.impact("src/app.py")
 chain = project.call_chain("handle_request", direction="both", max_depth=4)
+
+# Optional offline security-pattern checks (separate from core scan)
 sec_findings = project.security_scan()
+
+# Generate a Markdown diagnostic report
 report_md = project.report()
-
-# Launch local loopback (127.0.0.1) browser visualization (requires neuroverse[viz])
-project.visualize()
 ```
 
-*(Backwards-compatible aliases `Neuroverse` and `Neuron` remain exported alongside `Project`.)*
+Backwards-compatible aliases `Neuroverse` and `Neuron` remain exported alongside `Project`.
 
-## CLI Usage
+---
 
-```powershell
-neuroverse scan .                       # read-only repository scan & summary tables
-neuroverse analyze .                    # full static intelligence (cycles, dead code, hotspots, boundaries, APIs)
-neuroverse visualize .                  # start 127.0.0.1 server and open 3D Universe in browser (requires [viz])
-neuroverse routes examples/api_fullstack
-neuroverse graph . -o graph.json
-neuroverse health .
-neuroverse report . -o report.md        # Markdown diagnostic report
-neuroverse test . --yes --baseline      # explicitly authorized test execution
-neuroverse watch .                      # live file watcher (requires [viz])
-neuroverse version
-```
+## CLI Reference
+
+| Command | Purpose | Extra / Authorization |
+| :--- | :--- | :--- |
+| `neuroverse scan <path>` | Read-only repository walk, language stats, and summary tables | Core |
+| `neuroverse analyze <path>` | Full static intelligence (cycles, SCCs, dead code, hotspots, boundaries, APIs) | Core |
+| `neuroverse routes <path>` | Discover backend routes, frontend API calls, and cross-stack matches | Core |
+| `neuroverse graph <path>` | Export evidence-backed architecture graph (`json` / stdout or `-o`) | Core |
+| `neuroverse health <path>` | Compute conservative repository health summary | Core |
+| `neuroverse report <path>` | Generate Markdown or JSON diagnostic report | Core |
+| `neuroverse visualize <path>` | Start `127.0.0.1` local server and open the 3D UI | Requires `[viz]` |
+| `neuroverse watch <path>` | Watch repository files and trigger live rescans | Requires `[viz]` |
+| `neuroverse test <path> --yes` | Run discovered `pytest` / Playwright suites and track regressions | Requires explicit `--yes` |
 
 `neuroverse diagnose` and `neuroverse launch` remain supported aliases for `analyze` and `visualize`.
 
+---
+
+## Features
+
+| Area | Capabilities |
+| :--- | :--- |
+| **Repository Scanner** | `.gitignore`-aware pruning, explicit excludes, symlink-safe traversal, SHA-256 fingerprinting, large-repo warnings |
+| **Dependency Analysis** | Internal/stdlib/external/unresolved import classification, `pyproject.toml` / `requirements*.txt` / `package.json` manifests, elementary cycles, Tarjan SCCs |
+| **Static Code Intelligence** | Dynamic relationship inference, conservative dead-code detection, cyclomatic complexity, nesting depth, `0–100` hotspots, architecture boundaries, call chains |
+| **API Discovery & Matching** | Route extraction and frontend `fetch`/`axios` matching with `confirmed`, `heuristic`, and `method_mismatch` statuses |
+| **Change Impact** | Direct vs transitive dependents, dependency depth map, affected files/functions/classes/routes/tests, evidence summaries |
+| **Diagnostics** | AST bug-pattern rules (`NV-BUG-001`–`NV-BUG-005`) and optional offline security-pattern checks (`NV-SEC-001`–`NV-SEC-005`) |
+| **Incremental SQLite Cache** | Content-hash & `ModuleInfo` SQLite cache (`ScanConfig(incremental_cache=True, cache_dir=...)`) with WAL & corruption recovery |
+| **Graph Exports** | Deterministic Schema `1.1` JSON serialization (`ScanResult`, `GraphDocument`) with integrity validation |
+| **Interactive 3D Visualization** | Progressive LOD 3D universe, multi-criteria filtering (language, node/edge type, confidence, severity), Source Viewer, Intelligence Drawer |
+
+---
+
 ## Supported Languages & Frameworks
 
-- **Full AST Analysis (`full_ast`):** Python (`ast`), JavaScript, TypeScript, JSX, TSX (`tree-sitter`)
-- **Structural Analysis (`structural`):** Java, C, C++, PHP (comment/string-aware structural parsing; unsupported full-AST complexity metrics remain `None`)
-- **Manifest & File Classification (`manifest_only` / `file_only`):** `pyproject.toml`, `requirements*.txt`, `package.json`, JSON, YAML, TOML, INI, HTML, CSS, Markdown
-- **Framework & API Route Discovery:** Flask, FastAPI, Django, Express.js, Next.js (App & Pages Routers), and JS/TS frontend clients (`fetch`, `axios`)
+NEUROVERSE explicitly distinguishes **full AST analysis** from **structural analysis**:
 
-## Static Analysis Capabilities
+| Language / Ecosystem | Analysis Depth | Extracted Facts |
+| :--- | :--- | :--- |
+| **Python** | Full AST (`ast`) | Modules, imports, classes, functions, methods, calls, decorators, complexity metrics, dynamic relationship inference |
+| **JavaScript / TypeScript / JSX / TSX** | Full AST (`tree-sitter`) | Modules, imports/exports, classes, functions, methods, calls, complexity metrics |
+| **Java, C, C++, PHP** | Structural (`structural`) | Comment/string-aware packages/namespaces, imports/`#include`s, classes/structs, functions/methods, calls (uncomputed complexity metrics remain `None`) |
+| **Manifests & Config** | Manifest / File (`manifest_only` / `file_only`) | `pyproject.toml`, `requirements*.txt`, `package.json`, JSON, YAML, TOML, INI, HTML, CSS, Markdown |
 
-- Multi-level caller/callee tracing (`Call Chains`) with cycle & unresolved call tracking
-- Circular dependency & Tarjan Strongly Connected Component (SCC) detection
-- Conservative dead-code detection with framework, test, and decorator protections
-- Deterministic complexity metrics (cyclomatic complexity, nesting depth, LOC, parameter/method counts)
-- Structural coupling & complexity hotspot scoring (`0–100`)
-- Configurable architecture boundary & layering rule analysis
-- Transitive change-impact simulation across files, modules, routes, features, and tests
-- Syntax-highlighted Source Viewer & Progressive 3D Holographic Visualization
+**Framework & API Support:**
+- **Backend routes:** Flask, FastAPI, Django, Express.js, Next.js (App Router & Pages Router).
+- **Frontend API clients:** React and JS/TS `fetch` / `axios` call discovery.
 
-## Limitations & Accuracy Boundaries
+---
 
-- Static analysis never executes scanned repository code; dynamic dispatch, runtime monkey-patching, or reflection calls are flagged conservatively as heuristic or unresolved rather than fabricated as confirmed edges.
-- Built-in security diagnostics (`Project.security_scan()`, `NV-SEC-001`–`NV-SEC-005`) are conservative offline pattern checks and are not a substitute for dedicated SAST/penetration testing.
-- Optional Tauri desktop companion (`desktop/`) targets Windows only; macOS and Linux desktop builds are not supported in 1.0.0.
-- Repository `health` remains `unknown` / `not_tested` for runtime dimensions until tests are explicitly authorized (`--yes` / `authorized=True`).
-- On repositories exceeding `10,000` dense modules, enable `ScanConfig(incremental_cache=True, cache_dir=...)` or `--exclude` for faster repeat scans.
+## Architecture Overview
 
-## Bundled Examples
+```text
+Repository (Read-Only)
+  -> Safe Scanner (.gitignore pruning, hashing, incremental cache, symlink/secret guards)
+  -> Language & Framework Discovery (Python AST, Tree-sitter JS/TS, Java/C/C++/PHP structural, manifests)
+  -> Dependency & API Analysis (imports, cycles/SCCs, backend routes, fetch/axios matching)
+  -> Static Code Intelligence (call chains, dynamic relationship inference, dead code, complexity, hotspots, boundaries, impact, diagnostics)
+  -> Evidence-Backed Architecture Graph (Schema 1.1 nodes, edges, source references)
+  -> Interactive 3D Visualization & Reports (optional [viz] FastAPI + React/Three.js dashboard, Markdown/JSON reports)
+```
 
-Explore ready-made sample repositories under `examples/`:
-- `examples/api_fullstack` — Multi-framework Flask + FastAPI + Django + React JS/TS app
-- `examples/flask_react_app` — Flask backend with React frontend & tests
-- `examples/problem_repo` — Deliberate parse errors, undeclared imports, and secret-redaction fixtures
-- `examples/src_layout_package` — Standard Python `src/` layout package
+---
 
-## Safety Guarantees
+## Safety & Accuracy
 
-- Read-only scanning; `.gitignore` rules respected; symlinks outside the repository root are never followed.
-- Sensitive credential files (`.env`, `*.pem`, `*.key`, `*.jks`, `.git-credentials`, etc.) are blocked from snippet/Source Viewer access while `.env.example`/sample templates remain inspectable; manifest values and Bearer tokens are redacted.
-- Local browser visualization server binds strictly to `127.0.0.1` (`allow_network=False`), validates loopback `Origin` headers, and passes per-session tokens via URL fragment (`#token=...`) scrubbed immediately from browser history.
+- **Zero target-code execution:** Ordinary scanning, parsing, and static analysis never import or execute repository code. Test execution runs only when explicitly authorized (`--yes` / `authorized=True`).
+- **Static inference of dynamic code:** Dynamic imports, `getattr`/`setattr`, reflection (`globals`/`locals`), monkey-patching, callbacks, decorators, and dependency injection are inferred statically from source-code patterns—never observed via runtime execution.
+- **Explicit confidence levels:** Relationships carry `confirmed`, `heuristic`, or `unresolved` statuses with source evidence and human-readable explanations.
+- **Conservative dead-code detection:** Uses framework, decorator, entry-point, test-fixture, container-dispatch, and inheritance protections to minimize false positives.
+- **Security check boundaries:** Built-in `NV-SEC-001`–`NV-SEC-005` checks (`Project.security_scan()`) are conservative offline pattern indicators and are not a substitute for dedicated SAST tools or penetration testing.
+- **Secret & filesystem protections:** Sensitive credential files (`.env`, `*.pem`, `*.key`, `*.jks`, `.git-credentials`) are blocked from snippet/Source Viewer access; manifest values and Bearer tokens are redacted; symlinks escaping the repository root are never followed.
+- **Loopback-only server:** `neuroverse visualize` binds strictly to `127.0.0.1` by default (`allow_network=False`), validates loopback `Origin` headers, and scrubs `#token=` URL fragments from browser history.
 
-## Documentation
+---
 
-- [Installation Guide](docs/INSTALLATION.md)
-- [Quickstart Workflow](docs/QUICKSTART.md)
-- [Architecture Overview](docs/ARCHITECTURE.md)
-- [Security Model](docs/SECURITY.md) & [SECURITY.md](SECURITY.md)
-- [Performance & Scaling](docs/PERFORMANCE.md)
-- [Migration Guide (0.2.0 to 1.0.0)](docs/MIGRATION_0.2_TO_1.0.md)
-- [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Release Guide](docs/RELEASE_GUIDE.md) & [CONTRIBUTING.md](CONTRIBUTING.md)
+## Desktop Companion
+
+An optional Tauri desktop companion is available under [`desktop/`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/desktop). In **1.0.0**, the desktop companion is **Windows-only** and separate from the PyPI `neuroverse` Python distribution. macOS and Linux desktop builds are planned for a future release.
+
+---
+
+## Examples
+
+Explore ready-to-scan sample repositories included in the repository:
+
+- [`examples/api_fullstack`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/examples/api_fullstack) — Multi-framework Flask + FastAPI + Django + React JS/TS application
+- [`examples/flask_react_app`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/examples/flask_react_app) — Flask backend with React frontend and `pytest` suite
+- [`examples/problem_repo`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/examples/problem_repo) — Deliberate parse errors, undeclared imports, and secret-redaction fixtures
+- [`examples/src_layout_package`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/examples/src_layout_package) — Standard Python `src/` layout package
+
+---
+
+## Documentation Directory
+
+Browse the complete [Documentation Index](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INDEX.md) or jump directly to a guide:
+
+| Document | Description |
+| :--- | :--- |
+| [Documentation Index](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INDEX.md) | Categorized hub linking all user, architecture, security, performance, and release guides |
+| [Installation Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INSTALLATION.md) | Core, `[viz]`, editable development, and offline installation instructions |
+| [Quickstart Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/QUICKSTART.md) | End-to-end first scan, CLI commands, and 3D visualization walkthrough |
+| [Architecture Overview](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/ARCHITECTURE.md) | Pipeline stages, analyzer registry, intelligence modules, and graph model |
+| [Security Model](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/SECURITY.md) | Read-only guarantees, redaction, symlink protections, and local server security |
+| [Performance Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/PERFORMANCE.md) | Scalability benchmarks, incremental SQLite caching, and large-repository tuning |
+| [Migration Guide (0.2.0 to 1.0.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/MIGRATION_0.2_TO_1.0.md) | Schema `1.1` compatibility, new `Project` methods, and analyzer metadata changes |
+| [Troubleshooting](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/TROUBLESHOOTING.md) | Solutions for common installation, scanning, and visualization issues |
+
+---
+
+## Project Links & License
+
+- **PyPI:** https://pypi.org/project/neuroverse/
+- **Source Repository:** https://github.com/CaptainThunderer/NeuroVerse
+- **Issue Tracker:** https://github.com/CaptainThunderer/NeuroVerse/issues
+- **Changelog:** https://github.com/CaptainThunderer/NeuroVerse/blob/main/CHANGELOG.md
+- **Contributing:** https://github.com/CaptainThunderer/NeuroVerse/blob/main/CONTRIBUTING.md
+- **Security Policy:** https://github.com/CaptainThunderer/NeuroVerse/blob/main/SECURITY.md
+- **License:** [MIT License](https://github.com/CaptainThunderer/NeuroVerse/blob/main/LICENSE)

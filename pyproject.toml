@@ -5,22 +5,33 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "neuroverse"
 dynamic = ["version"]
-description = "Read-only software repository intelligence, relationship discovery, and 3D architecture visualization."
+description = "Offline-first, AI-free, read-only Python repository intelligence, static code analysis, dependency/API mapping, change-impact analysis, and 3D architecture visualization."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "NEUROVERSE contributors" }]
-keywords = ["static-analysis", "repository", "dependency-graph", "developer-tools"]
+keywords = [
+    "static-analysis",
+    "repository-intelligence",
+    "dependency-graph",
+    "architecture-visualization",
+    "change-impact",
+    "dead-code-detection",
+    "code-analysis",
+    "developer-tools",
+]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
 ]
 dependencies = [
@@ -57,8 +68,15 @@ neuroverse = "neuroverse.cli.app:main"
 
 [project.urls]
 Homepage = "https://github.com/CaptainThunderer/NeuroVerse"
+Documentation = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INDEX.md"
 Repository = "https://github.com/CaptainThunderer/NeuroVerse"
+Changelog = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/CHANGELOG.md"
 Issues = "https://github.com/CaptainThunderer/NeuroVerse/issues"
+"Security Policy" = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/SECURITY.md"
+"Installation Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INSTALLATION.md"
+"Quickstart Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/QUICKSTART.md"
+"Contributing Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/CONTRIBUTING.md"
+Releases = "https://github.com/CaptainThunderer/NeuroVerse/releases"
 
 [tool.setuptools.dynamic]
 version = { attr = "neuroverse._version.__version__" }
