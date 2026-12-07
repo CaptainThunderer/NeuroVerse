@@ -430,6 +430,10 @@ class JsTsAnalyzer(Analyzer):
     """Discovers JS/TS modules, imports, exports, classes, and functions using Tree-sitter."""
 
     name: ClassVar[str] = "js-ts-ast"
+    description: ClassVar[str] = "Parses JavaScript/TypeScript ASTs via Tree-sitter."
+    capabilities: ClassVar[tuple[str, ...]] = ("ast", "imports", "exports", "symbols", "calls")
+    languages: ClassVar[tuple[str, ...]] = ("javascript", "typescript")
+    order: ClassVar[int] = 40
 
     def analyze(self, context: AnalyzerContext) -> AnalyzerResult:
         result = AnalyzerResult()

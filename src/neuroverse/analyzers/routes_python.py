@@ -301,6 +301,11 @@ class PythonRouteAnalyzer(Analyzer):
     """Discovers Flask, FastAPI and Django routes."""
 
     name: ClassVar[str] = "python-routes"
+    description: ClassVar[str] = "Discovers Flask, FastAPI, and Django routes from Python AST."
+    capabilities: ClassVar[tuple[str, ...]] = ("routes", "frameworks")
+    languages: ClassVar[tuple[str, ...]] = ("python",)
+    depends_on: ClassVar[tuple[str, ...]] = ("python-imports",)
+    order: ClassVar[int] = 30
 
     def analyze(self, context: AnalyzerContext) -> AnalyzerResult:
         result = AnalyzerResult()

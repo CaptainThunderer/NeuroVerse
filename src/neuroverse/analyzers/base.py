@@ -54,10 +54,41 @@ class AnalyzerContext:
     prior: AnalyzerResult | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class AnalyzerMetadata:
+    """Declarative metadata describing an analyzer's identity and ordering."""
+
+    name: str
+    version: str = "1.0.0"
+    description: str = ""
+    capabilities: tuple[str, ...] = ()
+    languages: tuple[str, ...] = ()
+    depends_on: tuple[str, ...] = ()
+    order: int = 100
+
+
 class Analyzer(ABC):
     """Base class for analyzers."""
 
     name: ClassVar[str]
+    version: ClassVar[str] = "1.0.0"
+    description: ClassVar[str] = ""
+    capabilities: ClassVar[tuple[str, ...]] = ()
+    languages: ClassVar[tuple[str, ...]] = ()
+    depends_on: ClassVar[tuple[str, ...]] = ()
+    order: ClassVar[int] = 100
+
+    def metadata(self) -> AnalyzerMetadata:
+        """Return immutable metadata for registry validation and diagnostics."""
+        return AnalyzerMetadata(
+            name=self.name,
+            version=self.version,
+            description=self.description,
+            capabilities=self.capabilities,
+            languages=self.languages,
+            depends_on=self.depends_on,
+            order=self.order,
+        )
 
     @abstractmethod
     def analyze(self, context: AnalyzerContext) -> AnalyzerResult:

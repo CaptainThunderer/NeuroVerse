@@ -320,6 +320,10 @@ class JsApiAnalyzer(Analyzer):
     """Finds ``fetch`` / ``axios`` calls in JavaScript and TypeScript sources."""
 
     name: ClassVar[str] = "js-api"
+    description: ClassVar[str] = "Discovers frontend fetch/axios API calls in JS/TS sources."
+    capabilities: ClassVar[tuple[str, ...]] = ("api-calls",)
+    languages: ClassVar[tuple[str, ...]] = ("javascript", "typescript", "vue", "svelte")
+    order: ClassVar[int] = 50
 
     def analyze(self, context: AnalyzerContext) -> AnalyzerResult:
         result = AnalyzerResult()

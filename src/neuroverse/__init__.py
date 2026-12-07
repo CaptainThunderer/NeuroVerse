@@ -22,6 +22,7 @@ from neuroverse.errors import (
     GraphIntegrityError,
     InvalidRepositoryPathError,
     NeuroverseError,
+    ScanCancelledError,
     SchemaVersionError,
     SerializationError,
     TestExecutionError,
@@ -33,7 +34,7 @@ from neuroverse.models import (
     ScanResult,
 )
 from neuroverse.project import Neuron, Neuroverse, Project
-from neuroverse.scanner.pipeline import scan_repository
+from neuroverse.scanner.pipeline import CancellationToken, scan_repository
 
 logging.getLogger("neuroverse").addHandler(logging.NullHandler())
 
@@ -41,6 +42,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "ArchitectureGraph",
     "AuthorizationError",
+    "CancellationToken",
     "ConfigurationError",
     "GraphDocument",
     "GraphIntegrityError",
@@ -50,6 +52,7 @@ __all__ = [
     "Neuroverse",
     "NeuroverseError",
     "Project",
+    "ScanCancelledError",
     "ScanConfig",
     "ScanResult",
     "SchemaVersionError",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -17,6 +18,7 @@ from neuroverse.analyzers.base import AnalyzerContext, AnalyzerResult
 from neuroverse.analyzers.registry import AnalyzerRegistry, default_registry
 from neuroverse.config import ScanConfig
 from neuroverse.diagnostics.api_findings import build_api_findings
+from neuroverse.errors import ScanCancelledError
 from neuroverse.graph.builder import build_graph
 from neuroverse.graph.serialization import generator_info
 from neuroverse.health.summary import compute_health
@@ -62,6 +64,28 @@ class ScanProgress:
 
 
 ProgressCallback = Callable[[ScanProgress], None]
+
+
+class CancellationToken:
+    """Thread-safe cooperative cancellation signal for long-running scans."""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        """Request cancellation of the active scan."""
+        self._event.set()
+
+    @property
+    def is_cancelled(self) -> bool:
+        """True once ``cancel()`` has been called."""
+        return self._event.is_set()
+
+    def check(self, stage: str = "") -> None:
+        """Raise :class:`ScanCancelledError` if cancellation was requested."""
+        if self._event.is_set():
+            detail = f" during stage '{stage}'" if stage else ""
+            raise ScanCancelledError(f"Repository scan cancelled{detail}.")
 
 
 def _describe_file(
@@ -141,6 +165,7 @@ def scan_repository(
     *,
     registry: AnalyzerRegistry | None = None,
     progress: ProgressCallback | None = None,
+    cancel_token: CancellationToken | None = None,
 ) -> ScanResult:
     """Scan ``root`` and return a :class:`ScanResult`.
 
@@ -159,6 +184,11 @@ def scan_repository(
         if progress is not None:
             progress(ScanProgress(stage, completed, total))
 
+    def check_cancelled(stage: str) -> None:
+        if cancel_token is not None:
+            cancel_token.check(stage)
+
+    check_cancelled("walk")
     notify("walk")
     rules = IgnoreRules(config.extra_excludes, respect_gitignore=config.respect_gitignore)
     walked = walk_repository(repo_root, config, rules)
@@ -181,20 +211,28 @@ def scan_repository(
                 files.append(info)
                 warnings.extend(local_warnings)
                 if index % 200 == 0:
+                    check_cancelled("hash")
                     notify("hash", index, total)
     else:
         for index, found in enumerate(walked.files, start=1):
             files.append(_describe_file(found, config, warnings))
             if index % 200 == 0:
+                check_cancelled("hash")
                 notify("hash", index, total)
+    check_cancelled("hash")
     notify("hash", total, total)
 
     merged = AnalyzerResult()
     for analyzer in analyzers:
+        check_cancelled(f"analyze:{analyzer.name}")
         notify(f"analyze:{analyzer.name}")
         context = AnalyzerContext(root=repo_root, files=tuple(files), config=config, prior=merged)
+        t0 = time.perf_counter()
         try:
             merged.extend(analyzer.analyze(context))
+            logger.debug(
+                "Analyzer %s completed in %.4fs", analyzer.name, time.perf_counter() - t0
+            )
         except Exception as exc:  # one failing analyzer must not abort the whole scan
             logger.exception("Analyzer %s failed", analyzer.name)
             warnings.append(
@@ -212,6 +250,7 @@ def scan_repository(
         matches=match_api(merged.routes, merged.api_calls),
         base_urls=merged.api_bases,
     )
+    check_cancelled("intelligence")
     notify("intelligence")
     cycles, undeclared_imports, unresolved_imports, dep_findings = analyze_dependencies(
         merged.modules, merged.dependencies
@@ -226,6 +265,7 @@ def scan_repository(
         features=features,
     )
     tests_info = TestIntelligence(discovered_suites=test_suites)
+    check_cancelled("graph")
     notify("graph")
     graph = build_graph(
         repo_root.name,
@@ -236,6 +276,7 @@ def scan_repository(
         api=api,
         findings=findings,
     )
+    check_cancelled("static-analysis")
     notify("static-analysis")
     sccs = detect_strongly_connected_components(merged.modules)
     dead_code = detect_dead_code(merged.modules, files, api.routes, graph, test_suites)

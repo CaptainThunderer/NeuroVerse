@@ -546,6 +546,10 @@ class PythonImportAnalyzer(Analyzer):
     """Discovers Python modules and classifies every import."""
 
     name: ClassVar[str] = "python-imports"
+    description: ClassVar[str] = "Parses Python AST for modules, symbols, calls, and imports."
+    capabilities: ClassVar[tuple[str, ...]] = ("ast", "imports", "symbols", "calls")
+    languages: ClassVar[tuple[str, ...]] = ("python",)
+    order: ClassVar[int] = 20
 
     def analyze(self, context: AnalyzerContext) -> AnalyzerResult:
         result = AnalyzerResult()

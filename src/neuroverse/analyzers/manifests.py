@@ -214,6 +214,11 @@ class ManifestAnalyzer(Analyzer):
     """Extracts declared dependencies from supported manifests."""
 
     name: ClassVar[str] = "manifests"
+    description: ClassVar[str] = (
+        "Parses dependency manifests (pyproject.toml, requirements, package.json)."
+    )
+    capabilities: ClassVar[tuple[str, ...]] = ("manifests", "dependencies")
+    order: ClassVar[int] = 10
 
     def analyze(self, context: AnalyzerContext) -> AnalyzerResult:
         result = AnalyzerResult()

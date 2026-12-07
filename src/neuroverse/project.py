@@ -17,7 +17,7 @@ from neuroverse.models.routes import ApiIntelligence
 from neuroverse.models.testing import TestFramework, TestRunResult
 from neuroverse.reports import generate_markdown_report
 from neuroverse.scanner.paths import resolve_root
-from neuroverse.scanner.pipeline import ProgressCallback, scan_repository
+from neuroverse.scanner.pipeline import CancellationToken, ProgressCallback, scan_repository
 from neuroverse.storage.db import HistoryStore, default_db_path
 from neuroverse.testing.regression import build_test_findings, compare_test_runs
 from neuroverse.testing.runner import run_tests as execute_tests
@@ -42,14 +42,26 @@ class Project:
         self.root: Path = resolve_root(path, allow_broad_root=self.config.allow_broad_root)
         self._last_scan: ScanResult | None = None
 
-    def scan(self, *, progress: ProgressCallback | None = None) -> ScanResult:
+    def scan(
+        self,
+        *,
+        progress: ProgressCallback | None = None,
+        cancel_token: CancellationToken | None = None,
+    ) -> ScanResult:
         """Scan the repository (read-only) and return the structured result."""
-        self._last_scan = scan_repository(self.root, self.config, progress=progress)
+        self._last_scan = scan_repository(
+            self.root, self.config, progress=progress, cancel_token=cancel_token
+        )
         return self._last_scan
 
-    def analyze(self, *, progress: ProgressCallback | None = None) -> ScanResult:
+    def analyze(
+        self,
+        *,
+        progress: ProgressCallback | None = None,
+        cancel_token: CancellationToken | None = None,
+    ) -> ScanResult:
         """Run full repository scan and deterministic static code intelligence."""
-        return self.scan(progress=progress)
+        return self.scan(progress=progress, cancel_token=cancel_token)
 
     def _ensure_scan(self) -> ScanResult:
         return self._last_scan if self._last_scan is not None else self.scan()

@@ -31,6 +31,10 @@ class TestExecutionError(NeuroverseError):
     """Test execution failed to start or timed out."""
 
 
+class ScanCancelledError(NeuroverseError):
+    """A repository scan was cancelled cooperatively via a CancellationToken."""
+
+
 class GraphIntegrityError(NeuroverseError):
     """The architecture graph violates its structural invariants."""
 
