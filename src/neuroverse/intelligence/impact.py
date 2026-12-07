@@ -147,6 +147,7 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
 
     direct: set[str] = set()
     visited: set[str] = set(seed_ids)
+    depth_map: dict[str, int] = {s: 0 for s in seed_ids}
     queue: deque[tuple[str, int]] = deque((s, 0) for s in seed_ids)
 
     while queue:
@@ -158,6 +159,7 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
                 direct.add(caller)
             if caller not in visited:
                 visited.add(caller)
+                depth_map[caller] = depth + 1
                 queue.append((caller, depth + 1))
 
     direct_dependencies: set[str] = set()
@@ -183,6 +185,7 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
     seen_edges: set[str] = set()
     confirmed_count = 0
     heuristic_count = 0
+    evidence_summary: list[str] = []
     for nid in visited:
         for edge in idx.incident_edges.get(nid, ()):
             if edge.id in seen_edges:
@@ -192,9 +195,26 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
                 confirmed_count += 1
             else:
                 heuristic_count += 1
+            if len(evidence_summary) < 25 and edge.evidence:
+                ev = edge.evidence[0]
+                loc = f"{ev.path}:{ev.line}" if ev.path and ev.line else (ev.path or edge.source)
+                evidence_summary.append(
+                    f"[{edge.resolution_status.value}] {edge.kind.value} "
+                    f"{edge.source} -> {edge.target} ({loc}: {ev.detail})"
+                )
 
     affected_all = visited - seed_set
     transitive = sorted(affected_all - direct)
+    affected_functions = sorted(
+        nid
+        for nid in affected_all
+        if nid in node_map and node_map[nid].kind.value in ("function", "method")
+    )
+    affected_classes = sorted(
+        nid
+        for nid in affected_all
+        if nid in node_map and node_map[nid].kind.value == "class"
+    )
 
     affected_routes: set[str] = set()
     for nid in visited:
@@ -262,10 +282,14 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
         callees=sorted(callees),
         inheritance=sorted(inheritance),
         affected_files=sorted(affected_paths),
+        affected_functions=affected_functions,
+        affected_classes=affected_classes,
         affected_routes=sorted(affected_routes),
         affected_features=affected_features,
         affected_tests=affected_tests,
         affected_node_ids=sorted(affected_all | affected_routes),
+        dependency_depths={k: depth_map[k] for k in sorted(affected_all) if k in depth_map},
+        evidence_summary=evidence_summary,
         circular_dependencies=circular_involvement,
         complexity_metrics=related_complexity[:10],
         hotspot=target_hotspot,

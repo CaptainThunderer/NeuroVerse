@@ -17,6 +17,7 @@ from typing import ClassVar
 
 from neuroverse.analyzers.base import Analyzer, AnalyzerContext, AnalyzerResult
 from neuroverse.models.code import (
+    DynamicRelationship,
     ImportInfo,
     ImportKind,
     ImportResolution,
@@ -62,6 +63,7 @@ class _ModuleDraft:
     imported_bindings: list[str] = field(default_factory=list)
     line_count: int | None = None
     has_dynamic_dispatch: bool = False
+    dynamic_relationships: list[DynamicRelationship] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,6 +318,215 @@ def _collect_used_names(tree: ast.Module, exports: list[str]) -> tuple[list[str]
 
     visit(tree)
     return sorted(used), has_dynamic
+
+
+_CALLBACK_REG_HINTS = (
+    "register",
+    "add_middleware",
+    "on_event",
+    "subscribe",
+    "connect",
+    "add_url_rule",
+    "add_handler",
+)
+
+
+def _collect_dynamic_relationships(
+    tree: ast.Module, symbols: list[SymbolInfo]
+) -> list[DynamicRelationship]:
+    """Extract evidence-backed dynamic imports, reflection, callbacks, DI, and overrides."""
+    rels: list[DynamicRelationship] = []
+    seen: set[tuple[str, int, str]] = set()
+
+    def add_rel(
+        kind: str,
+        line: int,
+        expression: str,
+        status: str,
+        *,
+        target: str | None = None,
+        reason: str = "",
+        confidence: Confidence = Confidence.MEDIUM,
+    ) -> None:
+        if len(rels) >= 200:
+            return
+        key = (kind, line, expression)
+        if key in seen:
+            return
+        seen.add(key)
+        rels.append(
+            DynamicRelationship(
+                kind=kind,
+                line=max(1, line),
+                expression=expression[:160],
+                resolution_status=status,
+                target=target,
+                reason=reason,
+                confidence=confidence,
+            )
+        )
+
+    for sym in symbols:
+        if sym.kind is SymbolKind.CLASS and sym.bases:
+            add_rel(
+                "inheritance-override",
+                sym.line,
+                f"class {sym.name}({', '.join(sym.bases)})",
+                "heuristic",
+                target=", ".join(sym.bases),
+                reason="Base class resolution across modules depends on runtime MRO.",
+                confidence=Confidence.MEDIUM,
+            )
+        for dec in sym.decorators:
+            low = dec.lower()
+            if any(
+                h in low
+                for h in (
+                    "route",
+                    "get",
+                    "post",
+                    "put",
+                    "delete",
+                    "patch",
+                    "register",
+                    "fixture",
+                    "command",
+                    "callback",
+                    "on_event",
+                    "middleware",
+                    "validator",
+                    "receiver",
+                    "depends",
+                )
+            ):
+                add_rel(
+                    "decorator-registration",
+                    sym.line,
+                    f"@{dec}",
+                    "heuristic",
+                    target=f"{sym.parent}.{sym.name}" if sym.parent else sym.name,
+                    reason="Decorator registers or wraps symbol dynamically at import time.",
+                    confidence=Confidence.HIGH,
+                )
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            callee = _expr_name(node.func) or ""
+            line = getattr(node, "lineno", 1)
+            if callee in ("importlib.import_module", "import_module", "__import__"):
+                if (
+                    node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    add_rel(
+                        "dynamic-import",
+                        line,
+                        f"{callee}({node.args[0].value!r})",
+                        "heuristic",
+                        target=node.args[0].value,
+                        reason="Static string literal passed to dynamic importer.",
+                        confidence=Confidence.MEDIUM,
+                    )
+                else:
+                    add_rel(
+                        "dynamic-import",
+                        line,
+                        f"{callee}(...)",
+                        "unresolved",
+                        reason=(
+                            "Module name is computed at runtime and cannot be resolved statically."
+                        ),
+                        confidence=Confidence.LOW,
+                    )
+            elif callee in ("getattr", "setattr", "hasattr", "delattr"):
+                attr_lit = (
+                    node.args[1].value
+                    if len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)
+                    else None
+                )
+                obj_name = _expr_name(node.args[0]) if node.args else None
+                if callee == "setattr" and obj_name and obj_name not in ("self", "cls"):
+                    add_rel(
+                        "monkey-patch",
+                        line,
+                        f"setattr({obj_name}, ...)",
+                        "heuristic" if attr_lit else "unresolved",
+                        target=f"{obj_name}.{attr_lit}" if attr_lit else obj_name,
+                        reason=(
+                            "Runtime attribute mutation may alter external object or module state."
+                        ),
+                        confidence=Confidence.LOW,
+                    )
+                else:
+                    add_rel(
+                        "getattr-setattr",
+                        line,
+                        f"{callee}({obj_name or '...'})",
+                        "heuristic" if attr_lit else "unresolved",
+                        target=attr_lit,
+                        reason=(
+                            "Literal attribute name inspected/mutated dynamically."
+                            if attr_lit
+                            else "Attribute name is computed at runtime."
+                        ),
+                        confidence=Confidence.MEDIUM if attr_lit else Confidence.LOW,
+                    )
+            elif callee in ("globals", "locals", "vars", "eval", "exec"):
+                add_rel(
+                    "reflection",
+                    line,
+                    f"{callee}()",
+                    "unresolved",
+                    reason=(
+                        "Runtime namespace or dynamic code evaluation cannot be traced statically."
+                    ),
+                    confidence=Confidence.LOW,
+                )
+            elif callee == "Depends" or callee.endswith(".Depends"):
+                dep_target = _expr_name(node.args[0]) if node.args else None
+                add_rel(
+                    "di-pattern",
+                    line,
+                    f"Depends({dep_target or '...'})",
+                    "confirmed" if dep_target else "unresolved",
+                    target=dep_target,
+                    reason="Dependency-injection provider resolved by framework at request time.",
+                    confidence=Confidence.HIGH if dep_target else Confidence.LOW,
+                )
+            elif any(h in callee.lower() for h in _CALLBACK_REG_HINTS):
+                cb = _expr_name(node.args[0]) if node.args else None
+                add_rel(
+                    "callback-registration",
+                    line,
+                    f"{callee}({cb or '...'})",
+                    "heuristic" if cb else "unresolved",
+                    target=cb,
+                    reason="Callback or handler registered via function call.",
+                    confidence=Confidence.MEDIUM if cb else Confidence.LOW,
+                )
+        elif isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Subscript):
+                    container = _expr_name(tgt.value)
+                    val_name = _expr_name(node.value)
+                    if container and val_name:
+                        add_rel(
+                            "container-dispatch",
+                            getattr(node, "lineno", 1),
+                            f"{container}[...] = {val_name}",
+                            "heuristic",
+                            target=val_name,
+                            reason=(
+                                "Symbol stored in dispatch table or container for runtime lookup."
+                            ),
+                            confidence=Confidence.MEDIUM,
+                        )
+
+    rels.sort(key=lambda r: (r.line, r.kind, r.expression))
+    return rels
 
 
 def _collect_symbols(tree: ast.Module) -> list[SymbolInfo]:
@@ -594,6 +805,12 @@ class PythonImportAnalyzer(Analyzer):
             draft.symbols = _collect_symbols(tree)
             draft.exports = _collect_exports(tree)
             draft.used_names, draft.has_dynamic_dispatch = _collect_used_names(tree, draft.exports)
+            draft.dynamic_relationships = _collect_dynamic_relationships(tree, draft.symbols)
+            if draft.dynamic_relationships and any(
+                r.kind in ("dynamic-import", "reflection", "getattr-setattr", "monkey-patch")
+                for r in draft.dynamic_relationships
+            ):
+                draft.has_dynamic_dispatch = True
             draft.line_count = max(1, len(source.splitlines())) if source else 1
             bindings: list[str] = []
             for raw in draft.raw_imports:
@@ -633,6 +850,7 @@ class PythonImportAnalyzer(Analyzer):
                     used_names=draft.used_names,
                     imported_bindings=draft.imported_bindings,
                     has_dynamic_dispatch=draft.has_dynamic_dispatch,
+                    dynamic_relationships=draft.dynamic_relationships,
                 )
             )
         result.modules.sort(key=lambda m: m.path)

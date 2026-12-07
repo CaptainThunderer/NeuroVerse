@@ -48,6 +48,12 @@ _FRAMEWORK_DECORATOR_HINTS = (
     "before_request",
     "after_request",
     "teardown_",
+    "depends",
+    "typer",
+    "click",
+    "subscribe",
+    "handler",
+    "plugin",
 )
 
 _FRAMEWORK_HOOK_NAMES = frozenset(
@@ -157,6 +163,12 @@ def detect_dead_code(
     all_module_used_names: dict[str, set[str]] = {}
     name_module_counts: Counter[str] = Counter()
     any_dynamic = any(m.has_dynamic_dispatch for m in modules)
+    dynamic_container_targets: set[str] = {
+        r.target
+        for m in modules
+        for r in m.dynamic_relationships
+        if r.target and r.kind in ("callback-registration", "container-dispatch", "di-pattern")
+    }
 
     for m in modules:
         used_m = set(m.used_names)
@@ -297,6 +309,9 @@ def detect_dead_code(
             if sym.name in _FRAMEWORK_HOOK_NAMES and (is_entry or mod.exports):
                 continue
 
+            if sym.name in dynamic_container_targets:
+                continue
+
             if sym.kind is SymbolKind.METHOD and sym.parent:
                 parent_bases = class_bases.get(sym.parent, set())
                 if parent_bases & _FRAMEWORK_BASES:
@@ -319,7 +334,16 @@ def detect_dead_code(
             if sym.name in used_set or referenced_externally(sym.name, mod.path):
                 continue
 
-            if mod.has_dynamic_dispatch or (sym.name not in mod.exports and is_entry):
+            has_subclass_bases = (
+                sym.kind is SymbolKind.METHOD
+                and sym.parent is not None
+                and bool(class_bases.get(sym.parent))
+            )
+            if (
+                mod.has_dynamic_dispatch
+                or has_subclass_bases
+                or (sym.name not in mod.exports and is_entry)
+            ):
                 conf = DeadCodeConfidence.UNCERTAIN
             elif sym.kind is SymbolKind.METHOD:
                 conf = DeadCodeConfidence.UNCERTAIN if any_dynamic else DeadCodeConfidence.LIKELY

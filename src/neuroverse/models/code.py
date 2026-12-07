@@ -86,6 +86,25 @@ class SymbolInfo(NeuroModel):
     line_count: int | None = Field(default=None, ge=1)
 
 
+class DynamicRelationship(NeuroModel):
+    """A statically observed dynamic import, reflection, callback, or DI pattern."""
+
+    kind: str = Field(
+        description="Pattern kind (e.g. dynamic-import, reflection, getattr-setattr, "
+        "callback-registration, container-dispatch, decorator-registration, monkey-patch, "
+        "di-pattern, inheritance-override)."
+    )
+    line: int = Field(ge=1)
+    expression: str
+    resolution_status: str = Field(
+        default="unresolved",
+        description="Resolution classification: confirmed, heuristic, or unresolved.",
+    )
+    target: str | None = None
+    reason: str = ""
+    confidence: Confidence = Confidence.MEDIUM
+
+
 class ModuleInfo(NeuroModel):
     """A Python or JS/TS source file treated as a module."""
 
@@ -113,3 +132,4 @@ class ModuleInfo(NeuroModel):
         description="Local identifier bindings introduced by import declarations.",
     )
     has_dynamic_dispatch: bool = False
+    dynamic_relationships: list[DynamicRelationship] = Field(default_factory=list)
