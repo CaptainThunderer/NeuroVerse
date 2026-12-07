@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "development/1.0.0"]
   pull_request:
+    branches: [main]
 
 jobs:
   test:
@@ -14,8 +15,8 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -29,8 +30,8 @@ jobs:
     name: Frontend Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -48,12 +49,12 @@ jobs:
     name: Python Distribution
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -61,8 +62,9 @@ jobs:
       - working-directory: frontend
         run: npm ci && npm run build
       - run: python scripts/sync_static.py
-      - run: python -m pip install build
+      - run: python -m pip install build twine
       - run: python -m build
+      - run: python -m twine check dist/*
       - name: Inspect package contents
         run: |
           python - <<'EOF'
@@ -108,7 +110,7 @@ jobs:
           app = create_app(initial_repo=sys.argv[1], static_dir=static_dir)
           print("Verified isolated [viz] install & bundled dashboard:", static_dir, len(app.routes))
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: python-dist
           path: |
@@ -119,13 +121,13 @@ jobs:
     name: Windows Desktop (Tauri)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -146,7 +148,7 @@ jobs:
           $installers = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue
           if (-not $installers) { throw "No NSIS installer found under desktop/src-tauri/target/release/bundle/nsis" }
           $installers | Select-Object Name, Length
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: windows-desktop-installer
           path: desktop/src-tauri/target/release/bundle/nsis/*.exe

@@ -92,11 +92,34 @@ def test_health_command_is_honest_about_unknown():
     assert "healthy" not in {d["status"] for d in as_json["dimensions"]}
 
 
-def test_exclude_and_no_gitignore_options():
-    excluded = json.loads(runner.invoke(app, ["scan", FLASK, "--json", "-x", "frontend/"]).stdout)
+def test_exclude_and_no_gitignore_options(tmp_path):
+    make_repo(
+        tmp_path,
+        {
+            ".gitignore": "ignored_output/\n*.log\n",
+            "app.py": "x = 1\n",
+            "ignored_output/report.txt": "ignored\n",
+            "frontend/app.js": "export const x = 1;\n",
+            ".env": "SECRET=notarealtoken\n",
+        },
+    )
+    default_scan = json.loads(runner.invoke(app, ["scan", str(tmp_path), "--json"]).stdout)
+    assert not any(f["path"] == "ignored_output/report.txt" for f in default_scan["files"])
+    assert default_scan["stats"]["ignored_entries"] >= 1
+
+    excluded = json.loads(
+        runner.invoke(app, ["scan", str(tmp_path), "--json", "-x", "frontend/"]).stdout
+    )
     assert not any(f["path"].startswith("frontend/") for f in excluded["files"])
-    with_ignored = json.loads(runner.invoke(app, ["scan", FLASK, "--json", "--no-gitignore"]).stdout)
+
+    with_ignored = json.loads(
+        runner.invoke(app, ["scan", str(tmp_path), "--json", "--no-gitignore"]).stdout
+    )
     assert any(f["path"] == "ignored_output/report.txt" for f in with_ignored["files"])
+    # Mandatory sensitive-file protection stays active even with --no-gitignore.
+    env_entry = next(f for f in with_ignored["files"] if f["path"] == ".env")
+    assert env_entry["sensitive"] is True
+    assert env_entry["skipped_reason"] == "sensitive-file"
 
 
 def test_disable_analyzer_option():

@@ -15,7 +15,7 @@ Repository (Read-Only)
   → Safe Scanner (.gitignore pruning, hashing, incremental cache, symlink/secret protection)
   → Language & Framework Discovery (Python AST, Tree-sitter JS/TS, Java/C/C++/PHP structural adapters, manifests)
   → Dependency & API Analysis (imports, cycles/SCCs, Flask/FastAPI/Django/Express/Next.js routes, fetch/axios matching)
-  → Static Code Intelligence (call chains, dynamic relationships, dead code, complexity, hotspots, boundaries, impact, diagnostics)
+  → Static Code Intelligence (call chains, dynamic relationship inference, dead code, complexity, hotspots, boundaries, impact, diagnostics)
   → Evidence-Backed Architecture Graph (nodes, edges, source references)
   → Interactive 3D Browser Visualization 2.0 (optional `neuroverse[viz]` FastAPI + React/Three.js bundle)
 ```
