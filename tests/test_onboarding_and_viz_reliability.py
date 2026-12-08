@@ -16,9 +16,22 @@ from neuroverse.server.app import create_app
 from neuroverse.viz import resolve_static_dir
 
 
-def test_resolve_static_dir_serves_production_assets() -> None:
+def test_resolve_static_dir_serves_production_assets(tmp_path: Path) -> None:
     static_dir = resolve_static_dir()
-    assert static_dir is not None and (static_dir / "index.html").is_file()
+    if static_dir is None:
+        # Clean CI Python-only checkouts do not run the frontend build; synthesize a
+        # production-shaped bundle to still verify static routing and MIME headers.
+        static_dir = tmp_path / "static"
+        assets_dir = static_dir / "assets"
+        assets_dir.mkdir(parents=True)
+        (assets_dir / "index-ci.js").write_text("console.log('neuroverse');\n", encoding="utf-8")
+        (assets_dir / "index-ci.css").write_text("body { background: #030712; }\n", encoding="utf-8")
+        (static_dir / "index.html").write_text(
+            '<!doctype html><html><head><link rel="stylesheet" href="/assets/index-ci.css"></head>'
+            '<body><div id="root"></div><script type="module" src="/assets/index-ci.js"></script></body></html>\n',
+            encoding="utf-8",
+        )
+    assert (static_dir / "index.html").is_file()
     html = (static_dir / "index.html").read_text(encoding="utf-8")
     assert "/src/main.tsx" not in html
     js_refs = re.findall(r'src="(/assets/[^"]+\.js)"', html)
