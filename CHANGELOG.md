@@ -3,6 +3,18 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/);
 versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_version`.
 
+## [1.0.2] - 2026-12-08
+
+### Fixed & Improved (Windows Onboarding, Visualization Reliability & Python 3.14)
+- **Windows Application Control guidance**: Recommended `python -m pip install neuroverse` and `python -m pip install "neuroverse[viz]"` as primary Windows installation commands in `README.md`, `docs/INSTALLATION.md`, `docs/QUICKSTART.md`, and `docs/TROUBLESHOOTING.md`.
+- **CLI & PATH discoverability**: Documented discovering the Windows `Scripts` directory via `sysconfig.get_path('scripts')`, safe User `PATH` setup, `python -m neuroverse <command>` fallback usage, and `neuroverse version` vs `neuroverse --help`.
+- **Broad-root scan refusal**: Improved `resolve_root()` refusal messages in `src/neuroverse/scanner/paths.py` with beginner-friendly `cd` + `neuroverse scan .` / `neuroverse visualize .` examples while keeping `--allow-broad-root` as an explicit advanced override.
+- **Frontend Error Boundary & startup recovery**: Added React `ErrorBoundary` (`frontend/src/components/ErrorBoundary.tsx`) wrapping `<App />` to prevent blank screens on unexpected WebGL or render errors.
+- **API connection & authentication error handling**: Added status-aware `ApiError` handling in `frontend/src/api/client.ts` and explicit connecting/unreachable/authentication-error Retry UI states in `frontend/src/App.tsx`.
+- **Missing static bundle fallback**: Added an actionable HTTP `503` HTML fallback on `/` in `src/neuroverse/server/app.py` when packaged frontend assets are unavailable.
+- **Python 3.14 support**: Added Python `3.14` to the GitHub Actions CI test matrix and added `"Programming Language :: Python :: 3.14"` to `pyproject.toml`.
+- **Regression coverage**: Added `tests/test_onboarding_and_viz_reliability.py` covering static asset serving, missing bundle `503` HTML fallback, health/token auth, home-directory refusal guidance, and `python -m neuroverse` invocation.
+
 ## [1.0.1] - 2026-12-07
 
 ### Documentation & Metadata
