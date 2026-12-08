@@ -41,35 +41,43 @@ NEUROVERSE requires **Python 3.11+**. End users installing published distributio
 
 ### Core Library & CLI (Minimal, Offline)
 
-```bash
-pip install neuroverse
+```powershell
+python -m pip install neuroverse
 ```
 
 Installs the read-only scanner, Python AST & JS/TS Tree-sitter analyzers, structural multi-language adapters, static intelligence engine, and CLI (`pydantic`, `typer`, `rich`, `pathspec`, `tree-sitter`, `tree-sitter-javascript`, `tree-sitter-typescript`). Core imports never load FastAPI, Uvicorn, or Watchdog.
 
 ### With Interactive 3D Visualization (`[viz]`)
 
-```bash
-pip install "neuroverse[viz]"
+```powershell
+python -m pip install "neuroverse[viz]"
 ```
 
 Adds the optional local loopback server and live watcher (`fastapi`, `uvicorn[standard]`, `watchdog`) along with the pre-built React + Three.js dashboard bundled inside the package. (`neuroverse[server]` is retained as a compatibility alias.)
+
+> **Windows Note:** `python -m pip` is recommended on Windows (PowerShell and VS Code terminals) because Application Control or organizational policies may block direct `pip.exe` execution. If `neuroverse` is not recognized after installation, invoke it as `python -m neuroverse` (for example `python -m neuroverse version`) or add your Python Scripts directory to `PATH` (see [Installation Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INSTALLATION.md)).
 
 ---
 
 ## Quickstart
 
-```bash
-pip install "neuroverse[viz]"
+```powershell
+python -m pip install "neuroverse[viz]"
+
+# Check version (note: use `version`, not `--version`)
+python -m neuroverse version
+
+# Navigate into a specific project folder (never your home directory)
+cd "path\to\your\project"
 
 # Scan a repository read-only and print summary tables
-neuroverse scan .
+python -m neuroverse scan .
 
 # Run full static intelligence (cycles, dead code, hotspots, boundaries, APIs)
-neuroverse analyze .
+python -m neuroverse analyze .
 
 # Launch the local 127.0.0.1 3D Architecture Universe in your browser (requires [viz])
-neuroverse visualize .
+python -m neuroverse visualize .
 ```
 
 ---

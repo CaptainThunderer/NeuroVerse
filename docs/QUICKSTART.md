@@ -4,12 +4,26 @@ This guide walks through a complete NEUROVERSE workflow using `examples/api_full
 
 ## 1. Verify CLI Installation
 
+Note that the version command is `version` (not `--version`). If `neuroverse` is not on your `PATH`, replace `neuroverse` with `python -m neuroverse` in any command below:
+
 ```powershell
 neuroverse version
 neuroverse --help
+# or:
+python -m neuroverse version
 ```
 
 ## 2. Scan and Analyze a Repository (Read-Only CLI)
+
+Always run NEUROVERSE from inside a specific project folder (never your home directory or drive root):
+
+```powershell
+cd "path\to\your\project"
+neuroverse scan .
+neuroverse analyze .
+```
+
+Or run against the bundled example:
 
 ```powershell
 neuroverse scan examples/api_fullstack

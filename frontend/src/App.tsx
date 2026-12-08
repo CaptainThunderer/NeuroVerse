@@ -19,7 +19,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { NeuroverseClient, resolveConnection } from "./api/client";
+import { ApiError, NeuroverseClient, resolveConnection } from "./api/client";
 import { AggregateEdgeInspector } from "./components/AggregateEdgeInspector";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { IntelligenceDrawer, type IntelligenceTab } from "./components/IntelligenceDrawer";
@@ -100,42 +100,71 @@ export function App() {
   const [watching, setWatching] = useState(false);
   const [filesChangedNotice, setFilesChangedNotice] = useState<number>(0);
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
+  const [connectionState, setConnectionState] = useState<
+    "connecting" | "ready" | "auth_error" | "unreachable"
+  >("connecting");
+  const [connectionDetail, setConnectionDetail] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
     let active = true;
-    resolveConnection().then(async (conn) => {
-      if (!active) return;
-      const c = new NeuroverseClient(conn);
-      setClient(c);
-      try {
-        const h = await c.health();
+    setConnectionState("connecting");
+    setConnectionDetail(null);
+    resolveConnection()
+      .then(async (conn) => {
         if (!active) return;
-        if (h.repo_path) setRepoPath(h.repo_path);
-        if (h.has_scan) {
-          const latest = await c.latestScan();
+        const c = new NeuroverseClient(conn);
+        setClient(c);
+        try {
+          const h = await c.health();
           if (!active) return;
-          setScan(latest.result);
-          const hist = await c.history();
-          if (active) setSnapshots(hist.snapshots);
+          setConnectionState("ready");
+          if (h.repo_path) setRepoPath(h.repo_path);
+          if (h.has_scan) {
+            const latest = await c.latestScan();
+            if (!active) return;
+            setScan(latest.result);
+            const hist = await c.history();
+            if (active) setSnapshots(hist.snapshots);
+          }
+          ws = c.connectWebSocket((event, data) => {
+            if (event === "scan_progress") {
+              setScanStage(String(data.stage || ""));
+            } else if (event === "files_changed") {
+              const cnt = Array.isArray(data.paths) ? data.paths.length : 1;
+              setFilesChangedNotice((prev) => prev + cnt);
+            }
+          });
+        } catch (err) {
+          if (!active) return;
+          if (err instanceof ApiError && err.status === 401) {
+            setConnectionState("auth_error");
+            setConnectionDetail(
+              "Session token missing or expired. Reopen the #token=... URL printed in your terminal."
+            );
+          } else {
+            setConnectionState("unreachable");
+            setConnectionDetail(
+              err instanceof Error
+                ? err.message
+                : "Cannot reach the local NEUROVERSE backend."
+            );
+          }
         }
-      } catch {
-        // Backend may not have scanned yet
-      }
-      ws = c.connectWebSocket((event, data) => {
-        if (event === "scan_progress") {
-          setScanStage(String(data.stage || ""));
-        } else if (event === "files_changed") {
-          const cnt = Array.isArray(data.paths) ? data.paths.length : 1;
-          setFilesChangedNotice((prev) => prev + cnt);
-        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setConnectionState("unreachable");
+        setConnectionDetail(
+          err instanceof Error ? err.message : "Failed to initialize backend connection."
+        );
       });
-    });
     return () => {
       active = false;
       ws?.close();
     };
-  }, []);
+  }, [retryTick]);
 
   const resetAnalysisUiState = () => {
     impactAbortRef.current?.abort();
@@ -621,9 +650,47 @@ export function App() {
             <Globe className="w-10 h-10 text-cyan-400" />
           </div>
           <h1 className="text-3xl font-bold tracking-tight text-slate-100">NEUROVERSE</h1>
-          <p className="text-sm text-slate-400 max-w-md mt-2">
-            Enter a repository path above and launch a read-only scan to materialize your software architecture in 3D.
-          </p>
+          {connectionState === "connecting" ? (
+            <p className="text-sm text-cyan-300 max-w-md mt-2">
+              Connecting to local NEUROVERSE backend...
+            </p>
+          ) : connectionState === "auth_error" ? (
+            <div className="mt-4 max-w-md rounded-2xl border border-amber-500/40 bg-amber-950/30 p-4 space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                Session Authentication Required
+              </p>
+              <p className="text-xs text-slate-300">
+                {connectionDetail ||
+                  "Reopen the full #token=... session link printed by `neuroverse visualize`."}
+              </p>
+              <button
+                onClick={() => setRetryTick((t) => t + 1)}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-100 text-xs font-semibold"
+              >
+                Retry Connection
+              </button>
+            </div>
+          ) : connectionState === "unreachable" ? (
+            <div className="mt-4 max-w-md rounded-2xl border border-red-500/40 bg-red-950/30 p-4 space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-red-300">
+                Backend Server Unreachable
+              </p>
+              <p className="text-xs text-slate-300">
+                {connectionDetail ||
+                  "Ensure `neuroverse visualize` is running in your terminal and retry."}
+              </p>
+              <button
+                onClick={() => setRetryTick((t) => t + 1)}
+                className="px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-red-100 text-xs font-semibold"
+              >
+                Retry Connection
+              </button>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-400 max-w-md mt-2">
+              Enter a repository path above and launch a read-only scan to materialize your software architecture in 3D.
+            </p>
+          )}
         </div>
       )}
 

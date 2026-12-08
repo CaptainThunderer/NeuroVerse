@@ -40,8 +40,15 @@ def resolve_root(path: str | os.PathLike[str], *, allow_broad_root: bool = False
         raise InvalidRepositoryPathError("Refusing to scan the filesystem root.")
     if not allow_broad_root and _is_broad(root):
         raise InvalidRepositoryPathError(
-            f"Refusing to scan {root}: it is your home directory or one of its parents. "
-            "Pass allow_broad_root=True (CLI: --allow-broad-root) to override."
+            f"Refusing to scan {root}: it is your home directory or one of its parents.\n"
+            "NEUROVERSE is designed to analyze a specific project folder rather than your "
+            "entire home directory.\n"
+            "Example:\n"
+            f'  cd "{root / "Desktop" / "MyProject"}"\n'
+            "  neuroverse scan .\n"
+            "  neuroverse visualize .\n"
+            "Advanced override (not recommended for routine use): "
+            "pass allow_broad_root=True (CLI: --allow-broad-root)."
         )
     return root
 

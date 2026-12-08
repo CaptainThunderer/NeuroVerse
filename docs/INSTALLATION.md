@@ -9,16 +9,19 @@ Use this for programmatic Python analysis, CLI scans, JSON/graph exports, and Ma
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install neuroverse
+python -m pip install neuroverse
 # or editable from source:
-pip install -e .
+python -m pip install -e .
 ```
 
-Verify installation:
+Verify installation (note: the version subcommand is `version`, not `--version`):
 
 ```powershell
 neuroverse version
 neuroverse --help
+# Or, if your Scripts folder is not on PATH:
+python -m neuroverse version
+python -m neuroverse --help
 ```
 
 Core dependencies: `pydantic`, `typer`, `rich`, `pathspec`, `tree-sitter`, `tree-sitter-javascript`, `tree-sitter-typescript`.  
@@ -29,13 +32,13 @@ FastAPI, Uvicorn, Watchdog, and AI frameworks are not installed or imported.
 Use this to launch the local loopback (`127.0.0.1`) visualization server and 3D dashboard via `project.visualize()` or `neuroverse visualize`:
 
 ```powershell
-pip install "neuroverse[viz]"
+python -m pip install "neuroverse[viz]"
 ```
 
 If installing editable from a Git checkout rather than a packaged wheel, build the frontend bundle once:
 
 ```powershell
-pip install -e ".[viz]"
+python -m pip install -e ".[viz]"
 cd frontend
 npm ci
 npm run build
@@ -46,9 +49,28 @@ Verify browser visualization:
 
 ```powershell
 neuroverse visualize examples/api_fullstack
+# or:
+python -m neuroverse visualize examples/api_fullstack
 ```
 
 *(Note: `neuroverse[server]` remains supported as an alias for `neuroverse[viz]`.)*
+
+## Windows Onboarding Notes (PowerShell & VS Code Terminal)
+
+- **Why `python -m pip` is recommended:** Windows Application Control or organizational security policies may block direct `pip.exe` execution. Running `python -m pip install ...` uses the trusted `python` interpreter directly without modifying or weakening security policies.
+- **If `neuroverse` is not recognized:** When installing outside a virtual environment, Python may place console scripts in your user `Scripts` folder (for example `%APPDATA%\Python\Python3xx\Scripts`), which might not be on `PATH`.
+  1. Inspect your active Scripts path:
+     ```powershell
+     python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+     ```
+  2. Always available immediately without editing `PATH`:
+     ```powershell
+     python -m neuroverse version
+     python -m neuroverse --help
+     python -m neuroverse scan .
+     python -m neuroverse visualize .
+     ```
+  3. Optionally add that `Scripts` directory to your user `PATH` in Windows *Environment Variables* (or temporarily for the current PowerShell session: `$env:Path += ";" + (python -c "import sysconfig; print(sysconfig.get_path('scripts'))")`), then restart your terminal. NEUROVERSE never modifies `PATH` automatically.
 
 ## Option C — Development & Test Suite
 

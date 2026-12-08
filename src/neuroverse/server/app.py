@@ -15,7 +15,7 @@ from typing import Annotated, Any
 import uvicorn
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -616,7 +616,7 @@ def create_app(
         except WebSocketDisconnect:
             state.ws_clients.discard(websocket)
 
-    if static_dir and static_dir.is_dir():
+    if static_dir and static_dir.is_dir() and (static_dir / "index.html").is_file():
         assets = static_dir / "assets"
         if assets.is_dir():
             app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
@@ -624,6 +624,30 @@ def create_app(
         @app.get("/")
         async def serve_index() -> FileResponse:
             return FileResponse(static_dir / "index.html")
+    else:
+
+        @app.get("/")
+        async def serve_missing_bundle() -> HTMLResponse:
+            html = (
+                "<!doctype html><html lang='en'><head><meta charset='UTF-8'/>"
+                "<title>NEUROVERSE — Frontend Bundle Missing</title>"
+                "<style>body{background:#030712;color:#e2e8f0;font-family:system-ui,sans-serif;"
+                "display:flex;align-items:center;justify-content:center;min-height:100vh;"
+                "margin:0;padding:24px}"
+                ".card{max-width:560px;background:#0f172a;border:1px solid #334155;"
+                "border-radius:16px;padding:24px}"
+                "code{background:#1e293b;padding:2px 6px;border-radius:6px;color:#67e8f9}"
+                "</style></head>"
+                "<body><div class='card'><h2>NEUROVERSE Frontend Bundle Missing</h2>"
+                "<p>The local API server is running, but the built dashboard assets "
+                "(<code>_static/index.html</code> or <code>frontend/dist</code>) were not found."
+                "</p>"
+                "<p>Install a packaged release with <code>python -m pip install "
+                '"neuroverse[viz]"</code> or build the frontend from source with '
+                "<code>cd frontend &amp;&amp; npm ci &amp;&amp; npm run build</code>.</p>"
+                "</div></body></html>"
+            )
+            return HTMLResponse(html, status_code=503)
 
     return app
 

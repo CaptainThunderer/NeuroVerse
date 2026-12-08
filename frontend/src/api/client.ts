@@ -12,6 +12,16 @@ export interface ConnectionInfo {
   token: string;
 }
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export interface RequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -142,8 +152,9 @@ export class NeuroverseClient {
       if (err instanceof DOMException && err.name === "AbortError") {
         throw err;
       }
-      throw new Error(
-        `Cannot reach NEUROVERSE backend at ${this.conn.baseUrl}. Ensure the server is running and try again.`
+      throw new ApiError(
+        `Cannot reach NEUROVERSE backend at ${this.conn.baseUrl}. Ensure the server is running and try again.`,
+        0
       );
     } finally {
       if (timer !== undefined) window.clearTimeout(timer);
@@ -159,7 +170,7 @@ export class NeuroverseClient {
         }
       }
       const text = await res.text();
-      throw new Error(parseErrorDetail(text, res.status));
+      throw new ApiError(parseErrorDetail(text, res.status), res.status);
     }
     const ct = res.headers.get("content-type") || "";
     if (ct.includes("application/json")) {
