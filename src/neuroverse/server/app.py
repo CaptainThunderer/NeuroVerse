@@ -25,6 +25,7 @@ from neuroverse.errors import AuthorizationError, NeuroverseError
 from neuroverse.graph.builder import build_graph
 from neuroverse.health.summary import compute_health
 from neuroverse.intelligence.call_chains import analyze_call_chain
+from neuroverse.intelligence.flow import discover_architecture_flows, find_component_paths
 from neuroverse.intelligence.impact import analyze_impact
 from neuroverse.models.result import ScanResult
 from neuroverse.models.testing import TestFramework, TestIntelligence
@@ -68,6 +69,14 @@ class CallChainRequest(BaseModel):
     include_unresolved: bool = True
 
 
+class PathRequest(BaseModel):
+    source: str
+    target: str
+    direction: str = "directed"
+    max_depth: int = 6
+    max_paths: int = 5
+
+
 class TestRunRequest(BaseModel):
     authorized: bool = False
     framework: TestFramework = TestFramework.PYTEST
@@ -90,6 +99,8 @@ class ServerState:
         self.scan_version: int = 0
         self.impact_cache: dict[tuple[int, str], dict[str, Any]] = {}
         self.call_chain_cache: dict[tuple[int, str, str, int, bool], dict[str, Any]] = {}
+        self.flow_cache: dict[tuple[int, int], dict[str, Any]] = {}
+        self.path_cache: dict[tuple[int, str, str, str, int, int], dict[str, Any]] = {}
         self.watcher: RepositoryWatcher | None = None
         self.ws_clients: set[WebSocket] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -100,6 +111,8 @@ class ServerState:
         self.scan_version += 1
         self.impact_cache.clear()
         self.call_chain_cache.clear()
+        self.flow_cache.clear()
+        self.path_cache.clear()
 
     def store(self) -> HistoryStore | None:
         if self.repo_path is None:
@@ -385,6 +398,60 @@ def create_app(
         if kind:
             items = [i for i in items if i.kind.value == kind]
         return {"total": len(items), "items": [i.model_dump(mode="json") for i in items[:limit]]}
+
+    @app.get("/api/intelligence/flows", dependencies=[Depends(require_token)])
+    async def api_flows(
+        max_flows: int = Query(default=25, ge=1, le=100),
+    ) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before exploring architecture flows."
+            )
+        cache_key = (state.scan_version, max_flows)
+        cached = state.flow_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        report = await asyncio.to_thread(
+            discover_architecture_flows, state.latest_result, max_flows=max_flows
+        )
+        payload = report.model_dump(mode="json")
+        state.flow_cache[cache_key] = payload
+        return payload
+
+    @app.post("/api/intelligence/path", dependencies=[Depends(require_token)])
+    async def api_path(req: PathRequest) -> dict[str, Any]:
+        if state.latest_result is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before searching component paths."
+            )
+        depth = max(1, min(8, req.max_depth))
+        max_paths = max(1, min(10, req.max_paths))
+        cache_key = (
+            state.scan_version,
+            req.source,
+            req.target,
+            req.direction,
+            depth,
+            max_paths,
+        )
+        cached = state.path_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            report = await asyncio.to_thread(
+                find_component_paths,
+                state.latest_result,
+                req.source,
+                req.target,
+                direction=req.direction,
+                max_depth=depth,
+                max_paths=max_paths,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        payload = report.model_dump(mode="json")
+        state.path_cache[cache_key] = payload
+        return payload
 
     @app.post("/api/tests/run", dependencies=[Depends(require_token)])
     async def api_tests_run(req: TestRunRequest) -> dict[str, Any]:

@@ -12,16 +12,26 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { GlossaryTooltip } from "./GlossaryTooltip";
+import {
+  buildDirectoryInsight,
+  findComplexityForNode,
+  findHotspotForNode,
+  findRelatedTests,
+  getRelevantSectionsForKind,
+  type DirectoryEdgeSummary,
+} from "../utils/repoInsights";
 import type {
   Finding,
   GraphEdge,
   GraphNode,
   ImpactReport,
   ModuleInfo,
+  ScanResult,
   SourceTarget,
 } from "../types/neuroverse";
 
 interface InspectorPanelProps {
+  scan: ScanResult;
   node: GraphNode;
   allNodes: GraphNode[];
   edges: GraphEdge[];
@@ -41,6 +51,7 @@ interface InspectorPanelProps {
   onAnalyzeImpact: (nodeId: string) => void;
   onCancelImpact: () => void;
   onTraceCallChain?: (nodeId: string) => void;
+  onExploreFlow?: (nodeId: string) => void;
   onSelectNodeById: (nodeId: string) => void;
   onOpenSource: (target: SourceTarget) => void;
   onClose: () => void;
@@ -61,6 +72,7 @@ function parseSourceLocation(loc?: string | null): { path: string; line?: number
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
+  scan,
   node,
   allNodes,
   edges,
@@ -80,11 +92,30 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onAnalyzeImpact,
   onCancelImpact,
   onTraceCallChain,
+  onExploreFlow,
   onSelectNodeById,
   onOpenSource,
   onClose,
 }) => {
   const [tab, setTab] = useState<"relations" | "impact">("relations");
+  const [expandedDirBuckets, setExpandedDirBuckets] = useState<Record<string, boolean>>({});
+  const relevantSections = useMemo(() => getRelevantSectionsForKind(node.kind), [node.kind]);
+  const dirInsight = useMemo(
+    () => (node.kind === "directory" ? buildDirectoryInsight(scan, node) : null),
+    [scan, node]
+  );
+  const relatedTests = useMemo(
+    () => (relevantSections.has("tests") ? findRelatedTests(scan, node) : null),
+    [relevantSections, scan, node]
+  );
+  const nodeComplexity = useMemo(
+    () => (relevantSections.has("complexity") ? findComplexityForNode(scan, node) : []),
+    [relevantSections, scan, node]
+  );
+  const nodeHotspot = useMemo(
+    () => (relevantSections.has("complexity") ? findHotspotForNode(scan, node) : null),
+    [relevantSections, scan, node]
+  );
   const hasImpactForNode = Boolean(
     impact && (impact.target === node.id || impactRequestedTarget === node.id)
   );
@@ -223,6 +254,138 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     );
   };
 
+  const renderDirectoryEdgeBucket = (
+    bucketKey: string,
+    title: string,
+    subtitle: string,
+    items: GraphEdge[],
+    summary: DirectoryEdgeSummary
+  ) => {
+    const isExpanded = Boolean(expandedDirBuckets[bucketKey]);
+    const visibleItems = isExpanded ? items : items.slice(0, 10);
+    return (
+      <section key={bucketKey} className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider">
+            {title} ({summary.total})
+          </h3>
+          {items.length > 10 && (
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedDirBuckets((prev) => ({ ...prev, [bucketKey]: !prev[bucketKey] }))
+              }
+              className="text-[10px] text-cyan-300 hover:underline shrink-0"
+            >
+              {isExpanded ? "Show top 10" : `Show all ${items.length}`}
+            </button>
+          )}
+        </div>
+        <p className="text-[10px] text-slate-400">{subtitle}</p>
+        {items.length === 0 ? (
+          <div className="px-2 py-1.5 rounded-lg bg-slate-900/50 border border-slate-800 text-[11px] text-slate-400">
+            None recorded in static analysis.
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-1 text-[10px]">
+              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200">
+                {summary.uniqueSourceFiles} source file(s)
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200">
+                {summary.uniqueTargets} unique {bucketKey === "in" ? "source(s)" : "target(s)"}
+              </span>
+              {summary.byKind.map((k) => (
+                <span
+                  key={k.kind}
+                  className="px-1.5 py-0.5 rounded bg-cyan-950/50 border border-cyan-500/30 text-cyan-200"
+                >
+                  {k.count} {k.kind}
+                </span>
+              ))}
+              {summary.resolution.unresolved > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300">
+                  {summary.resolution.unresolved} unresolved
+                </span>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              {visibleItems.map((e) => {
+                const srcNode = nodeMap.get(e.source);
+                const tgtNode = nodeMap.get(e.target);
+                const ev = e.evidence[0];
+                const parsedLoc =
+                  parseSourceLocation(e.source_location) ||
+                  (ev?.path ? { path: ev.path, line: ev.line ?? undefined } : null);
+                const st = e.resolution_status || "confirmed";
+                return (
+                  <div
+                    key={`${bucketKey}:${e.id}`}
+                    className="px-2 py-1.5 rounded-lg bg-slate-900/65 border border-slate-800/80 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-medium text-cyan-300">{e.kind}</span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded shrink-0 ${
+                          st === "confirmed"
+                            ? "bg-emerald-500/10 text-emerald-300"
+                            : st === "unresolved"
+                              ? "bg-rose-500/15 text-rose-300"
+                              : "bg-amber-500/15 text-amber-300"
+                        }`}
+                      >
+                        {st}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 flex-wrap text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onSelectNodeById(e.source)}
+                        className="text-slate-200 hover:text-cyan-300 truncate max-w-[10rem]"
+                        title={`Inspect ${e.source}`}
+                      >
+                        {srcNode ? srcNode.label : e.source}
+                      </button>
+                      <span className="text-slate-500">→</span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectNodeById(e.target)}
+                        className="text-slate-100 hover:text-cyan-300 font-medium truncate max-w-[10rem]"
+                        title={`Inspect ${e.target}`}
+                      >
+                        {tgtNode ? tgtNode.label : e.target}
+                      </button>
+                    </div>
+                    {parsedLoc && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenSource({
+                            path: parsedLoc.path,
+                            startLine: parsedLoc.line ?? 1,
+                            endLine: parsedLoc.line ?? 1,
+                            symbolKind: e.kind,
+                          })
+                        }
+                        className="text-[10px] text-cyan-300/85 hover:text-cyan-200 hover:underline truncate flex items-center gap-1"
+                      >
+                        <FileCode2 className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          {parsedLoc.path}
+                          {parsedLoc.line ? `:${parsedLoc.line}` : ""}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </section>
+    );
+  };
+
   const renderSection = (title: string, items: GraphEdge[], dirResolver: (e: GraphEdge) => "out" | "in") => {
     if (items.length === 0) return null;
     return (
@@ -307,6 +470,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           >
             <Code2 className="w-3.5 h-3.5" />
             Call Chain
+          </button>
+        )}
+        {onExploreFlow && (
+          <button
+            onClick={() => onExploreFlow(node.id)}
+            className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-teal-600/20 hover:bg-teal-600/35 border border-teal-400/40 text-teal-200 text-xs font-medium transition"
+            title="Explore architecture flows and paths for this component"
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            Flow / Path
           </button>
         )}
         <span className="inline-flex items-center gap-0.5">
@@ -544,7 +717,29 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </section>
                 )}
 
-                {impact.affected_tests.length > 0 && (
+                {(impact.affected_functions || []).length > 0 && (
+                  <section>
+                    <h4 className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider mb-1">
+                      Affected Functions & Methods ({impact.affected_functions!.length})
+                    </h4>
+                    <div className="space-y-1">
+                      {impact.affected_functions!.slice(0, 15).map((fid) => {
+                        const fn = nodeMap.get(fid);
+                        return (
+                          <button
+                            key={fid}
+                            onClick={() => onSelectNodeById(fid)}
+                            className="w-full text-left px-2 py-1 rounded bg-slate-900/65 hover:bg-slate-800 border border-slate-800 text-slate-200 truncate block"
+                          >
+                            {fn ? `${fn.kind}: ${fn.label}` : fid}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {impact.affected_tests.length > 0 ? (
                   <section>
                     <h4 className="text-[11px] font-semibold text-emerald-300 uppercase tracking-wider mb-1">
                       Affected Test Suites ({impact.affected_tests.length})
@@ -558,6 +753,28 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         {tp}
                       </button>
                     ))}
+                  </section>
+                ) : (
+                  <div className="text-[11px] text-slate-400">
+                    No discovered test suites statically import or call this component.
+                  </div>
+                )}
+
+                {(impact.evidence_summary || []).length > 0 && (
+                  <section>
+                    <h4 className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                      Supporting Edge Evidence ({impact.evidence_summary!.length})
+                    </h4>
+                    <div className="space-y-1 max-h-36 overflow-y-auto hud-scroll">
+                      {impact.evidence_summary!.slice(0, 12).map((ev, i) => (
+                        <div
+                          key={i}
+                          className="text-[10px] font-mono text-slate-400 bg-slate-950/70 border border-slate-800 rounded px-2 py-1 break-words"
+                        >
+                          {ev}
+                        </div>
+                      ))}
+                    </div>
                   </section>
                 )}
               </>
@@ -577,29 +794,234 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
         ) : (
           <>
-            {nonContainsCount === 0 && (
-              <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-slate-700/70 text-[11px] text-slate-400">
-                Structural leaf node (connected via containment hierarchy; no code/API dependencies).
-              </div>
+            {/* 1. Overview & Symbol / Directory Context */}
+            {node.kind === "directory" && dirInsight ? (
+              <section className="p-2.5 rounded-lg bg-slate-900/75 border border-cyan-500/25 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider">
+                    Purpose & Evidence
+                  </span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-cyan-200">
+                    {dirInsight.certainty.replace("_", " ")}
+                  </span>
+                </div>
+                <p className="text-slate-100 leading-snug">{dirInsight.responsibility}</p>
+                <div className="flex flex-wrap gap-2 text-[10px] text-slate-400">
+                  <span>{dirInsight.fileCount} files</span>
+                  <span>{dirInsight.moduleCount} modules</span>
+                  {dirInsight.languages.length > 0 && (
+                    <span>Languages: {dirInsight.languages.join(", ")}</span>
+                  )}
+                  {dirInsight.layerClassification && (
+                    <span className="text-cyan-300">Layer: {dirInsight.layerClassification}</span>
+                  )}
+                </div>
+                {dirInsight.evidence.length > 0 && (
+                  <ul className="space-y-0.5 text-[10px] text-slate-300 list-disc pl-4">
+                    {dirInsight.evidence.map((ev, i) => (
+                      <li key={i}>{ev}</li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ) : (
+              <>
+                {nonContainsCount === 0 && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-slate-700/70 text-[11px] text-slate-400">
+                    Structural leaf node (connected via containment hierarchy; no code/API dependencies).
+                  </div>
+                )}
+                {attrEntries.length > 0 && (
+                  <section className="grid grid-cols-2 gap-1.5 text-xs bg-slate-900/60 p-2.5 rounded-lg border border-slate-800">
+                    {attrEntries.map(([k, v]) => (
+                      <div key={k} className="truncate" title={String(v)}>
+                        <span className="text-slate-500">{k}: </span>
+                        <span className="text-slate-200">{String(v)}</span>
+                      </div>
+                    ))}
+                  </section>
+                )}
+              </>
             )}
 
-            {attrEntries.length > 0 && (
-              <section className="grid grid-cols-2 gap-1.5 text-xs bg-slate-900/60 p-2.5 rounded-lg border border-slate-800">
-                {attrEntries.map(([k, v]) => (
-                  <div key={k} className="truncate" title={String(v)}>
-                    <span className="text-slate-500">{k}: </span>
-                    <span className="text-slate-200">{String(v)}</span>
+            {/* 2. Dependencies & Dependents */}
+            {node.kind === "directory" && dirInsight ? (
+              <>
+                {renderDirectoryEdgeBucket(
+                  "out",
+                  "Subtree Dependencies (Outgoing)",
+                  "Aggregated from descendant files/modules crossing outside this directory.",
+                  dirInsight.importsOut,
+                  dirInsight.outgoingSummary
+                )}
+                {renderDirectoryEdgeBucket(
+                  "in",
+                  "Subtree Dependents (Incoming)",
+                  "External components referencing files/modules inside this directory.",
+                  dirInsight.dependentsIn,
+                  dirInsight.incomingSummary
+                )}
+                {renderDirectoryEdgeBucket(
+                  "internal",
+                  "Internal Subsystem Relationships",
+                  "Dependencies and calls staying inside this directory subtree.",
+                  dirInsight.internalEdges,
+                  dirInsight.internalSummary
+                )}
+              </>
+            ) : (
+              <>
+                {relevantSections.has("dependencies") &&
+                  renderSection("Imports / Dependencies", categories.importsOut, () => "out")}
+                {relevantSections.has("dependents") &&
+                  renderSection("Imported By", categories.importedBy, () => "in")}
+              </>
+            )}
+
+            {/* 3. Call Relationships & Symbols (only for code-capable nodes) */}
+            {relevantSections.has("calls") && (
+              <>
+                {moduleInfo && moduleInfo.symbols.length > 0 && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-cyan-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <Code2 className="w-3.5 h-3.5" /> Symbols ({moduleInfo.symbols.length})
+                    </h3>
+                    <div className="space-y-1 max-h-44 overflow-y-auto hud-scroll">
+                      {moduleInfo.symbols.map((sym, idx) => (
+                        <button
+                          key={`${sym.name}-${idx}`}
+                          onClick={() =>
+                            onOpenSource({
+                              path: moduleInfo.path,
+                              startLine: sym.line,
+                              endLine: sym.end_line ?? sym.line,
+                              symbolName: sym.name,
+                              symbolKind: sym.kind,
+                              signature: sym.parameters?.join(", ") ?? null,
+                              parentLabel: sym.parent ?? null,
+                            })
+                          }
+                          className="w-full flex items-center justify-between text-xs px-2 py-1 rounded bg-slate-900/60 hover:bg-slate-800 text-left transition"
+                        >
+                          <span className="text-slate-200 truncate">
+                            <span className="text-cyan-400 mr-1.5">{sym.kind}</span>
+                            {sym.parent ? `${sym.parent}.` : ""}
+                            {sym.name}
+                            {sym.parameters && sym.parameters.length > 0
+                              ? `(${sym.parameters.join(", ")})`
+                              : ""}
+                          </span>
+                          <span className="text-[11px] text-slate-500 shrink-0 ml-2">L{sym.line}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+                {renderSection("Callers", categories.callers, () => "in")}
+                {renderSection("Callees", categories.callees, () => "out")}
+                {renderSection("Inheritance", categories.inheritance, (e) => (e.source === node.id ? "out" : "in"))}
+                {renderSection("Class Methods", categories.methods, () => "out")}
+                {renderSection("References", categories.references, (e) => (e.source === node.id ? "out" : "in"))}
+              </>
+            )}
+
+            {/* 4. API Connections */}
+            {relevantSections.has("api") &&
+              (node.kind === "directory" && dirInsight
+                ? renderSection("API Connections (Subtree)", dirInsight.apiEdges, (e) =>
+                    e.source === node.id ? "out" : "in"
+                  )
+                : renderSection("API Connections", categories.apiLinks, (e) =>
+                    e.source === node.id ? "out" : "in"
+                  ))}
+
+            {/* 5. Related Tests (Evidence-Backed) */}
+            {relevantSections.has("tests") && relatedTests && (
+              <section className="space-y-1.5">
+                <h3 className="text-[11px] font-semibold text-emerald-300 uppercase tracking-wider">
+                  Related Tests ({relatedTests.confirmed.length + relatedTests.likely.length + relatedTests.unresolved.length})
+                </h3>
+                {relatedTests.confirmed.length === 0 &&
+                relatedTests.likely.length === 0 &&
+                relatedTests.unresolved.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">
+                    No static test references discovered for this component.
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {relatedTests.confirmed.map((t) => (
+                      <button
+                        key={`c:${t.path}`}
+                        onClick={() => onOpenSource({ path: t.path, startLine: 1 })}
+                        className="w-full text-left p-2 rounded-lg bg-emerald-950/25 hover:bg-emerald-950/45 border border-emerald-500/30 text-[11px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-emerald-200 font-medium truncate">{t.path}</span>
+                          <span className="text-[10px] text-emerald-300 shrink-0">confirmed</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">{t.reason}</div>
+                      </button>
+                    ))}
+                    {relatedTests.likely.map((t) => (
+                      <button
+                        key={`l:${t.path}`}
+                        onClick={() => onOpenSource({ path: t.path, startLine: 1 })}
+                        className="w-full text-left p-2 rounded-lg bg-amber-950/20 hover:bg-amber-950/40 border border-amber-500/30 text-[11px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-amber-200 font-medium truncate">{t.path}</span>
+                          <span className="text-[10px] text-amber-300 shrink-0">likely</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">{t.reason}</div>
+                      </button>
+                    ))}
+                    {relatedTests.unresolved.map((t) => (
+                      <button
+                        key={`u:${t.path}`}
+                        onClick={() => onOpenSource({ path: t.path, startLine: 1 })}
+                        className="w-full text-left p-2 rounded-lg bg-slate-900/70 border border-rose-500/30 text-[11px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-rose-200 font-medium truncate">{t.path}</span>
+                          <span className="text-[10px] text-rose-300 shrink-0">unresolved</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">{t.reason}</div>
+                      </button>
+                    ))}
+                    <p className="text-[10px] text-slate-500">
+                      Static test association indicates import/call linkage, not runtime coverage proof.
+                    </p>
                   </div>
-                ))}
+                )}
               </section>
             )}
 
-            {nodeFindings.length > 0 && (
-              <section>
-                <h3 className="text-xs font-semibold text-amber-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5" /> Findings ({nodeFindings.length})
-                </h3>
-                <div className="space-y-2">
+            {/* 6. Complexity & Health */}
+            {relevantSections.has("complexity") &&
+              (nodeHotspot || nodeComplexity.length > 0 || nodeFindings.length > 0) && (
+                <section className="space-y-2">
+                  <h3 className="text-[11px] font-semibold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5" /> Complexity & Health
+                  </h3>
+                  {nodeHotspot && (
+                    <div className="p-2 rounded-lg bg-rose-950/30 border border-rose-500/35 text-[11px] space-y-0.5">
+                      <div className="font-semibold text-rose-200">
+                        Hotspot #{nodeHotspot.rank} — Score {nodeHotspot.score}/100
+                      </div>
+                      <div className="text-[10px] text-slate-300">
+                        {nodeHotspot.explanations[0] || "High structural coupling and complexity"}
+                      </div>
+                    </div>
+                  )}
+                  {nodeComplexity.slice(0, 4).map((cm) => (
+                    <div
+                      key={cm.id}
+                      className="px-2 py-1.5 rounded-lg bg-slate-900/70 border border-slate-800 text-[11px] flex justify-between gap-2"
+                    >
+                      <span className="text-slate-200 truncate">{cm.explanation}</span>
+                      <span className="text-cyan-300 shrink-0">L{cm.line}</span>
+                    </div>
+                  ))}
                   {nodeFindings.map((f) => (
                     <div key={f.id} className="p-2.5 rounded-lg bg-slate-900/80 border border-amber-500/25">
                       <div className="flex items-center justify-between gap-2">
@@ -625,55 +1047,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       )}
                     </div>
                   ))}
-                </div>
-              </section>
-            )}
-
-            {moduleInfo && moduleInfo.symbols.length > 0 && (
-              <section>
-                <h3 className="text-xs font-semibold text-cyan-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                  <Code2 className="w-3.5 h-3.5" /> Symbols ({moduleInfo.symbols.length})
-                </h3>
-                <div className="space-y-1 max-h-44 overflow-y-auto hud-scroll">
-                  {moduleInfo.symbols.map((sym, idx) => (
-                    <button
-                      key={`${sym.name}-${idx}`}
-                      onClick={() =>
-                        onOpenSource({
-                          path: moduleInfo.path,
-                          startLine: sym.line,
-                          endLine: sym.end_line ?? sym.line,
-                          symbolName: sym.name,
-                          symbolKind: sym.kind,
-                          signature: sym.parameters?.join(", ") ?? null,
-                          parentLabel: sym.parent ?? null,
-                        })
-                      }
-                      className="w-full flex items-center justify-between text-xs px-2 py-1 rounded bg-slate-900/60 hover:bg-slate-800 text-left transition"
-                    >
-                      <span className="text-slate-200 truncate">
-                        <span className="text-cyan-400 mr-1.5">{sym.kind}</span>
-                        {sym.parent ? `${sym.parent}.` : ""}
-                        {sym.name}
-                        {sym.parameters && sym.parameters.length > 0
-                          ? `(${sym.parameters.join(", ")})`
-                          : ""}
-                      </span>
-                      <span className="text-[11px] text-slate-500 shrink-0 ml-2">L{sym.line}</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {renderSection("Callers", categories.callers, () => "in")}
-            {renderSection("Callees", categories.callees, () => "out")}
-            {renderSection("Imports / Dependencies", categories.importsOut, () => "out")}
-            {renderSection("Imported By", categories.importedBy, () => "in")}
-            {renderSection("Inheritance", categories.inheritance, (e) => (e.source === node.id ? "out" : "in"))}
-            {renderSection("Class Methods", categories.methods, () => "out")}
-            {renderSection("API Connections", categories.apiLinks, (e) => (e.source === node.id ? "out" : "in"))}
-            {renderSection("References", categories.references, (e) => (e.source === node.id ? "out" : "in"))}
+                </section>
+              )}
           </>
         )}
       </div>

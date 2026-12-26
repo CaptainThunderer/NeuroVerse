@@ -15,6 +15,126 @@ export interface AggregatedEdge {
   isAggregated: boolean;
 }
 
+export interface EdgeKindCount {
+  kind: string;
+  singular: string;
+  plural: string;
+  count: number;
+}
+
+export interface AggregatedEdgeSummary {
+  totalCount: number;
+  compactLabel: string;
+  title: string;
+  kindBreakdown: EdgeKindCount[];
+  resolution: { confirmed: number; heuristic: number; unresolved: number };
+  uniqueSourceEntities: number;
+  uniqueSourceFiles: number;
+  uniqueTargets: number;
+  explanation: string;
+}
+
+const EDGE_KIND_LABELS: Record<string, { singular: string; plural: string }> = {
+  imports: { singular: "import", plural: "imports" },
+  imports_package: { singular: "pkg import", plural: "pkg imports" },
+  calls: { singular: "call", plural: "calls" },
+  calls_api: { singular: "API call", plural: "API calls" },
+  defines_route: { singular: "route", plural: "routes" },
+  references: { singular: "ref", plural: "refs" },
+  inherits: { singular: "inheritance", plural: "inheritances" },
+  implements: { singular: "impl", plural: "impls" },
+  depends_on: { singular: "dep", plural: "deps" },
+  declares: { singular: "decl", plural: "decls" },
+};
+
+function stripFileLoc(loc?: string | null): string | null {
+  if (!loc) return null;
+  const idx = loc.lastIndexOf(":");
+  if (idx > 0 && Number.isInteger(Number(loc.slice(idx + 1)))) {
+    return loc.slice(0, idx);
+  }
+  return loc;
+}
+
+export function summarizeAggregatedEdge(
+  agg: AggregatedEdge,
+  nodeMap?: Map<string, GraphNode>
+): AggregatedEdgeSummary {
+  const kindCounts = new Map<string, number>();
+  const resolution = { confirmed: 0, heuristic: 0, unresolved: 0 };
+  const sourceEntities = new Set<string>();
+  const sourceFiles = new Set<string>();
+  const targets = new Set<string>();
+
+  for (const e of agg.edges) {
+    kindCounts.set(e.kind, (kindCounts.get(e.kind) || 0) + 1);
+    const st = e.resolution_status || "confirmed";
+    if (st === "heuristic") resolution.heuristic++;
+    else if (st === "unresolved") resolution.unresolved++;
+    else resolution.confirmed++;
+    sourceEntities.add(e.source);
+    targets.add(e.target);
+    const locFile = stripFileLoc(e.source_location) || nodeMap?.get(e.source)?.path;
+    if (locFile) sourceFiles.add(locFile);
+  }
+
+  const kindBreakdown: EdgeKindCount[] = Array.from(kindCounts.entries())
+    .map(([kind, count]) => {
+      const labels = EDGE_KIND_LABELS[kind] || {
+        singular: kind.replace(/_/g, " "),
+        plural: `${kind.replace(/_/g, " ")}s`,
+      };
+      return { kind, singular: labels.singular, plural: labels.plural, count };
+    })
+    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
+
+  const totalCount = agg.edges.length;
+  let compactLabel: string;
+  if (kindBreakdown.length === 1) {
+    const k = kindBreakdown[0];
+    compactLabel = `${k.count} ${k.count === 1 ? k.singular : k.plural}`;
+  } else if (kindBreakdown.length === 2) {
+    compactLabel = kindBreakdown
+      .map((k) => `${k.count} ${k.count === 1 ? k.singular : k.plural}`)
+      .join(" • ");
+  } else {
+    compactLabel = `${totalCount} links (${kindBreakdown.length} types)`;
+  }
+
+  const srcNode = nodeMap?.get(agg.source);
+  const tgtNode = nodeMap?.get(agg.target);
+  const srcName = srcNode?.label || agg.source;
+  const tgtName = tgtNode?.label || agg.target;
+
+  let title = "Code & Dependency Relationships";
+  if (agg.target === DEPS_GROUP_ID || agg.kinds.every((k) => k === "imports_package" || k === "depends_on")) {
+    title = "External Package Relationships";
+  } else if (agg.target === ROUTES_GROUP_ID || agg.kinds.some((k) => k === "calls_api" || k === "defines_route")) {
+    title = "API & Route Relationships";
+  } else if (agg.kinds.every((k) => k === "calls")) {
+    title = "Static Call Relationships";
+  }
+
+  const srcFileCount = sourceFiles.size > 0 ? sourceFiles.size : sourceEntities.size;
+  const explanation =
+    `${srcName} has ${totalCount} recorded graph relationship${totalCount === 1 ? "" : "s"} ` +
+    `targeting ${tgtName}, spanning ${srcFileCount} source file${srcFileCount === 1 ? "" : "s"} ` +
+    `and ${targets.size} unique destination${targets.size === 1 ? "" : "s"}. ` +
+    `${totalCount} measures underlying graph edges, not necessarily ${totalCount} unique packages or files.`;
+
+  return {
+    totalCount,
+    compactLabel,
+    title,
+    kindBreakdown,
+    resolution,
+    uniqueSourceEntities: sourceEntities.size,
+    uniqueSourceFiles: srcFileCount,
+    uniqueTargets: targets.size,
+    explanation,
+  };
+}
+
 export interface ProgressiveView {
   level: ProgressiveLevel;
   levelLabel: string;

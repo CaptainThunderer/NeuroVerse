@@ -68,3 +68,29 @@ Not yet addressed (later milestones): sandboxed test execution, local API token/
 - No SQLite yet: nothing needs persistence until M3 (baselines).
 - JS/TS parsing (tree-sitter) deferred to M2 where route/API extraction needs it.
 - `Neuron` follows the blueprint example; the class/product name is provisional.
+
+---
+
+## NEUROVERSE 2.0 — Explainability & Architecture Intelligence (Milestones 1–4)
+
+1. **Explainable Relationships & Progressive Levels (Milestone 1)**
+   - Aggregated graph edges compute typed summaries (`summarizeAggregatedEdge` in `frontend/src/utils/progressiveGraph.ts`) displaying human-readable labels (e.g., `26 pkg imports`, `7 refs • 6 API calls`) with hover explanations and an expandable `AggregateEdgeInspector` (`Explore all N relationships`, kind/confidence filters, source-file & unique-target counts).
+   - Progressive HUD indicator (`Overview — X of Y components shown`) includes an interactive Levels 1–4 guide clarifying that collapsed nodes remain in the graph.
+   - `analyze_impact()` (`src/neuroverse/intelligence/impact.py`) bridges `framework:<lang>:<slug>` nodes to matching package/route nodes when evidence-backed links exist, without double-counting dependents.
+
+2. **Deep Repository Understanding & Intelligent Inspector (Milestone 2)**
+   - Deterministic frontend aggregation (`frontend/src/utils/repoInsights.ts`) builds `RepositoryOverviewPanel` (project type with certainty level, languages, frameworks, manifests, subsystems, entry points, databases from observed dependencies, API surface, test suites, and health risks).
+   - `InspectorPanel` adapts sections by node kind and aggregates directory-level relationships from descendant files/modules (`Subtree Dependencies`, `Subtree Dependents`, `Internal Subsystem Relationships`, and `API Connections`), using trailing-slash path boundaries to prevent prefix leaks (e.g., `src/api/` vs `src/api_v2/`).
+
+3. **Architecture Flow Engine & Component Path Finder (Milestone 3)**
+   - `src/neuroverse/intelligence/flow.py` provides `discover_architecture_flows()` and bounded cycle-free BFS `find_component_paths()` (`directed`, `reverse`, `both`) over static architectural edges (`CALLS_API`, `DEFINES_ROUTE`, `CALLS`, `IMPORTS`, `IMPORTS_PACKAGE`, `INHERITS`, `REFERENCES`, `DEPENDS_ON`), exposed via authenticated `GET /api/intelligence/flows` and `POST /api/intelligence/path` with scan-versioned caching.
+   - `IntelligenceDrawer` adds the **Architecture Flows** tab with 3D highlighting and click-to-inspect steps.
+
+4. **Guided Repository Tour (Milestone 4)**
+   - `frontend/src/utils/repoTour.ts` deterministically generates sequential tour steps from `ScanResult` (Repository Overview → Entry Point → Core Architecture Hub → Internal Dependencies → API & Request Surface → Data & Persistence → Configuration & Manifests → Testing Architecture), omitting unsubstantiated stages and noting uncertainty when entry points or tests are absent.
+   - `GuidedTourPanel` provides `Previous`/`Next`, keyboard navigation (`ArrowLeft`/`ArrowRight`/`Escape`), optional autoplay (`Pause`/`Resume`), `Restart`, `Exit Tour`, 3D node + neighbor highlighting, and direct links to `InspectorPanel`, **Path Finder**, and **Architecture Flows**.
+
+### Limitations & Fallbacks
+- All flows, paths, responsibilities, and tour steps are derived strictly from static graph evidence and never execute target code or fabricate runtime traces.
+- Directories without identifiable static signals report `"Responsibility could not be determined confidently from static evidence."`
+- Related tests reflect static import/call/feature associations, not runtime test coverage.

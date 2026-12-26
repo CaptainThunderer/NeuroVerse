@@ -1,6 +1,8 @@
 import type {
+  ArchitectureFlowReport,
   CallChainReport,
   ImpactReport,
+  PathFinderReport,
   ScanResult,
   SnapshotSummary,
   SourceFileResponse,
@@ -247,6 +249,38 @@ export class NeuroverseClient {
       `/api/intelligence/static-analysis?limit=${limit}`,
       undefined,
       opts
+    );
+  }
+
+  flows(maxFlows = 25, opts?: RequestOptions) {
+    return this.request<ArchitectureFlowReport>(
+      `/api/intelligence/flows?max_flows=${maxFlows}`,
+      undefined,
+      opts
+    );
+  }
+
+  findPath(
+    source: string,
+    target: string,
+    direction: "directed" | "reverse" | "both" = "directed",
+    maxDepth = 6,
+    maxPaths = 5,
+    opts?: RequestOptions
+  ) {
+    return this.request<PathFinderReport>(
+      "/api/intelligence/path",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          source,
+          target,
+          direction,
+          max_depth: maxDepth,
+          max_paths: maxPaths,
+        }),
+      },
+      { timeoutMs: 15_000, ...opts }
     );
   }
 

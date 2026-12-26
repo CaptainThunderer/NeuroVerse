@@ -293,6 +293,7 @@ function HolographicScene({
       )}
 
       <HolographicEdges
+        nodes={view.nodes}
         containmentEdges={view.containmentEdges}
         relationshipEdges={view.relationshipEdges}
         positions={positions}

@@ -12,10 +12,12 @@ import {
   X,
 } from "lucide-react";
 import type {
+  ArchitectureFlowReport,
   CallChainNode,
   CallChainReport,
   GraphNode,
   ImpactReport,
+  PathFinderReport,
   ScanResult,
   SourceTarget,
 } from "../types/neuroverse";
@@ -24,6 +26,7 @@ import { GlossaryTooltip } from "./GlossaryTooltip";
 
 export type IntelligenceTab =
   | "call_chains"
+  | "flows"
   | "dead_code"
   | "cycles"
   | "complexity"
@@ -45,6 +48,7 @@ interface IntelligenceDrawerProps {
   onSelectNodeById: (nodeId: string) => void;
   onOpenSource: (target: SourceTarget) => void;
   onHighlightNodes: (nodeIds: string[]) => void;
+  requestedPathPair?: { sourceId: string; targetId: string } | null;
   onClose: () => void;
 }
 
@@ -205,6 +209,7 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
   onSelectNodeById,
   onOpenSource,
   onHighlightNodes,
+  requestedPathPair,
   onClose,
 }) => {
   const sa = scan.static_analysis;
@@ -250,6 +255,85 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
   const [chainError, setChainError] = useState<string | null>(null);
   const chainAbortRef = useRef<AbortController | null>(null);
 
+  // --- Architecture Flows & Path Finder state ---
+  const flowSelectableNodes = useMemo(() => {
+    const kindRank = (k: GraphNode["kind"]): number => {
+      if (k === "module" || k === "route" || k === "api_call") return 0;
+      if (k === "file") return 1;
+      if (k === "class" || k === "function") return 2;
+      return 3;
+    };
+    return [...scan.graph.nodes]
+      .filter((n) => !["repository", "directory", "framework"].includes(n.kind) && !n.id.startsWith("__group__:"))
+      .sort((a, b) => kindRank(a.kind) - kindRank(b.kind) || (a.path || a.label).localeCompare(b.path || b.label))
+      .slice(0, 600);
+  }, [scan.graph.nodes]);
+  const [flowsReport, setFlowsReport] = useState<ArchitectureFlowReport | null>(null);
+  const [flowsLoading, setFlowsLoading] = useState(false);
+  const [flowsError, setFlowsError] = useState<string | null>(null);
+  const flowsFetchingRef = useRef(false);
+  const [pathSource, setPathSource] = useState<string>(() => selectedNode?.id || flowSelectableNodes[0]?.id || "");
+  const [pathTarget, setPathTarget] = useState<string>(() => flowSelectableNodes[1]?.id || flowSelectableNodes[0]?.id || "");
+  const [pathDirection, setPathDirection] = useState<"directed" | "reverse" | "both">("directed");
+  const [pathMaxDepth, setPathMaxDepth] = useState<number>(6);
+  const [pathReport, setPathReport] = useState<PathFinderReport | null>(null);
+  const [pathLoading, setPathLoading] = useState(false);
+  const [pathError, setPathError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedNode && !["repository", "directory", "framework"].includes(selectedNode.kind)) {
+      setPathSource(selectedNode.id);
+    }
+  }, [selectedNode]);
+
+  useEffect(() => {
+    if (requestedPathPair) {
+      setPathSource(requestedPathPair.sourceId);
+      setPathTarget(requestedPathPair.targetId);
+    }
+  }, [requestedPathPair]);
+
+  useEffect(() => {
+    if (activeTab !== "flows" || flowsReport || flowsFetchingRef.current) return;
+    let mounted = true;
+    flowsFetchingRef.current = true;
+    setFlowsLoading(true);
+    setFlowsError(null);
+    client
+      .flows(25)
+      .then((rep) => {
+        if (mounted) setFlowsReport(rep);
+      })
+      .catch((err) => {
+        if (mounted) setFlowsError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        flowsFetchingRef.current = false;
+        if (mounted) setFlowsLoading(false);
+      });
+    return () => {
+      mounted = false;
+      flowsFetchingRef.current = false;
+    };
+  }, [activeTab, client, flowsReport]);
+
+  const handleFindPath = async () => {
+    if (!pathSource || !pathTarget || pathLoading) return;
+    setPathLoading(true);
+    setPathError(null);
+    try {
+      const rep = await client.findPath(pathSource, pathTarget, pathDirection, pathMaxDepth, 5);
+      setPathReport(rep);
+      if (rep.paths.length > 0) {
+        onHighlightNodes(rep.paths[0].node_ids);
+      }
+    } catch (err) {
+      setPathError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPathLoading(false);
+    }
+  };
+
   // --- Filters ---
   const [deadConf, setDeadConf] = useState<string>("all");
   const [deadKind, setDeadKind] = useState<string>("all");
@@ -291,6 +375,10 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
     setChainTarget(nextDefault);
     setChainReport(null);
     setChainError(null);
+    setFlowsReport(null);
+    setFlowsError(null);
+    setPathReport(null);
+    setPathError(null);
     setChainSearch("");
     setImpactInput("");
   }, [scan.scanned_at]);
@@ -402,6 +490,12 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
       label: "Call Chains",
       glossaryTerm: "Call Chain",
       icon: <GitBranch className="w-3 h-3" />,
+    },
+    {
+      id: "flows",
+      label: "Architecture Flows",
+      glossaryTerm: "Call Chain",
+      icon: <Layers className="w-3 h-3" />,
     },
     {
       id: "dead_code",
@@ -1270,6 +1364,240 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
                 Select a node in the 3D universe or enter a file/symbol path above, then click Simulate.
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === "flows" && (
+          <div className="space-y-4">
+            {/* B. Find a Path */}
+            <section className="p-2.5 rounded-xl bg-slate-950/70 border border-cyan-500/25 space-y-2">
+              <div className="font-semibold text-cyan-300 uppercase tracking-wider text-[10px]">
+                Find a Component Path
+              </div>
+              <div className="space-y-1.5">
+                <select
+                  aria-label="Path source component"
+                  value={pathSource}
+                  onChange={(e) => setPathSource(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-100"
+                >
+                  {flowSelectableNodes.map((n) => (
+                    <option key={`src:${n.id}`} value={n.id}>
+                      From [{n.kind}]: {n.path || n.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Path target component"
+                  value={pathTarget}
+                  onChange={(e) => setPathTarget(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-100"
+                >
+                  {flowSelectableNodes.map((n) => (
+                    <option key={`tgt:${n.id}`} value={n.id}>
+                      To [{n.kind}]: {n.path || n.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="Path direction"
+                    value={pathDirection}
+                    onChange={(e) => setPathDirection(e.target.value as "directed" | "reverse" | "both")}
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200"
+                  >
+                    <option value="directed">Directed (A → B)</option>
+                    <option value="reverse">Reverse (A ← B)</option>
+                    <option value="both">Both Directions</option>
+                  </select>
+                  <select
+                    aria-label="Maximum path depth"
+                    value={pathMaxDepth}
+                    onChange={(e) => setPathMaxDepth(Number(e.target.value))}
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200"
+                  >
+                    {[2, 3, 4, 5, 6, 8].map((d) => (
+                      <option key={d} value={d}>
+                        Max {d} hops
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleFindPath}
+                    disabled={pathLoading || !pathSource || !pathTarget}
+                    className="ml-auto px-3 py-1 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/50 text-cyan-100 text-[11px] font-semibold disabled:opacity-50"
+                  >
+                    {pathLoading ? "Searching..." : "Find Path"}
+                  </button>
+                </div>
+              </div>
+
+              {pathError && (
+                <div className="p-2 rounded bg-red-950/40 border border-red-500/40 text-red-200 text-[11px]">
+                  {pathError}
+                </div>
+              )}
+
+              {pathReport && (
+                <div className="space-y-2 pt-1">
+                  <div className="text-[11px] text-slate-300">{pathReport.explanation}</div>
+                  {pathReport.paths.map((p, idx) => (
+                    <div
+                      key={p.id}
+                      className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-cyan-300 text-[11px]">
+                          Path #{idx + 1} ({p.steps.length} hop{p.steps.length === 1 ? "" : "s"})
+                        </span>
+                        <div className="flex items-center gap-1.5 text-[10px]">
+                          <span className="text-emerald-300">{p.confirmed_count} confirmed</span>
+                          {p.heuristic_count > 0 && (
+                            <span className="text-amber-300">{p.heuristic_count} heuristic</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onHighlightNodes(p.node_ids)}
+                            className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-200"
+                          >
+                            Highlight 3D
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        {p.steps.map((st, si) => (
+                          <div key={si} className="text-[10px] bg-slate-950/70 rounded p-1.5 border border-slate-800/80 space-y-0.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onSelectNodeById(st.target_id)}
+                                className="text-slate-100 hover:text-cyan-300 font-medium text-left truncate"
+                              >
+                                {st.source_label} {st.direction === "reverse" ? "←" : "→"}{" "}
+                                <span className="text-cyan-300">[{st.edge_kind}]</span>{" "}
+                                {st.target_label}
+                              </button>
+                              <span
+                                className={`shrink-0 px-1 rounded ${
+                                  st.resolution_status === "confirmed"
+                                    ? "text-emerald-300"
+                                    : st.resolution_status === "unresolved"
+                                      ? "text-rose-300"
+                                      : "text-amber-300"
+                                }`}
+                              >
+                                {st.resolution_status}
+                              </span>
+                            </div>
+                            <div className="text-slate-400 truncate">{st.explanation}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* A. Discover Flows */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-cyan-300 uppercase tracking-wider text-[10px]">
+                  Discovered Application Flows ({flowsReport?.total_flows ?? 0})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFlowsReport(null)}
+                  className="text-[10px] text-cyan-300 hover:underline"
+                >
+                  Refresh
+                </button>
+              </div>
+              {flowsLoading && (
+                <div className="text-[11px] text-slate-400 py-3 text-center">
+                  Discovering static architectural flows...
+                </div>
+              )}
+              {flowsError && (
+                <div className="p-2 rounded bg-red-950/40 border border-red-500/40 text-red-200 text-[11px]">
+                  {flowsError}
+                </div>
+              )}
+              {flowsReport && (
+                <>
+                  <p className="text-[11px] text-slate-400">{flowsReport.summary}</p>
+                  <div className="space-y-2">
+                    {flowsReport.flows.map((flow) => (
+                      <div
+                        key={flow.id}
+                        className="p-2.5 rounded-xl bg-slate-900/75 border border-slate-800 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-100 text-[11px] truncate">
+                            {flow.title}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                                flow.completeness === "complete"
+                                  ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                                  : "bg-amber-500/15 border-amber-500/35 text-amber-300"
+                              }`}
+                            >
+                              {flow.completeness}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onHighlightNodes(flow.steps.map((s) => s.node_id))}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-200"
+                            >
+                              Highlight
+                            </button>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          {flow.steps.map((st, idx) => (
+                            <div
+                              key={`${flow.id}:${st.node_id}:${idx}`}
+                              className="flex items-center justify-between gap-2 text-[10px] px-2 py-1 rounded bg-slate-950/70 border border-slate-800/80"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onSelectNodeById(st.node_id)}
+                                className="text-left text-slate-200 hover:text-cyan-300 truncate min-w-0"
+                              >
+                                <span className="text-cyan-400 mr-1">[{st.role}]</span>
+                                {st.label}
+                                {st.edge_kind && (
+                                  <span className="text-slate-500 ml-1">via {st.edge_kind}</span>
+                                )}
+                              </button>
+                              <span
+                                className={`shrink-0 ${
+                                  st.resolution_status === "confirmed"
+                                    ? "text-emerald-300"
+                                    : st.resolution_status === "unresolved"
+                                      ? "text-rose-300"
+                                      : "text-amber-300"
+                                }`}
+                              >
+                                {st.resolution_status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        {flow.missing_transitions.length > 0 && (
+                          <div className="text-[10px] text-amber-300/90">
+                            Partial: {flow.missing_transitions[0]}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
           </div>
         )}
       </div>

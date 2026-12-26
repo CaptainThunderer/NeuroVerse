@@ -1,13 +1,14 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
-import type { GraphEdge } from "../types/neuroverse";
-import type { AggregatedEdge } from "../utils/progressiveGraph";
+import type { GraphEdge, GraphNode } from "../types/neuroverse";
+import { summarizeAggregatedEdge, type AggregatedEdge } from "../utils/progressiveGraph";
 import type { NodePosition } from "../workers/layout.worker";
 import type { VisualQuality } from "./HolographicNodes";
 
 interface HolographicEdgesProps {
+  nodes?: GraphNode[];
   containmentEdges: GraphEdge[];
   relationshipEdges: AggregatedEdge[];
   positions: Record<string, NodePosition>;
@@ -138,6 +139,7 @@ function PulsePackets({
 
 export const HolographicEdges: React.FC<HolographicEdgesProps> = React.memo(
   function HolographicEdges({
+    nodes = [],
     containmentEdges,
     relationshipEdges,
     positions,
@@ -147,6 +149,8 @@ export const HolographicEdges: React.FC<HolographicEdgesProps> = React.memo(
     focusNeighbors,
     onSelectAggEdge,
   }) {
+    const [hoveredAggId, setHoveredAggId] = useState<string | null>(null);
+    const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
     const showMidpointBadges = relationshipEdges.length <= 28;
     const highQuality = quality === "high";
     const arrowGeom = useMemo(() => new THREE.ConeGeometry(0.16, 0.44, 8), []);
@@ -239,24 +243,71 @@ export const HolographicEdges: React.FC<HolographicEdgesProps> = React.memo(
               <meshBasicMaterial color={color} transparent opacity={0.95} />
             </mesh>
           )}
-          {agg.count > 1 && (showMidpointBadges || isDirect || isSelectedAgg) && (
-            <Html center zIndexRange={[4, 0]} position={mid}>
-              <button
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  onSelectAggEdge(agg);
-                }}
-                title={`${agg.source} → ${agg.target} (${agg.count} relationships: ${agg.kinds.join(", ")})`}
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
-                  isSelectedAgg
-                    ? "bg-cyan-400 text-slate-950 border-cyan-100"
-                    : "bg-slate-900/90 text-cyan-300 border-cyan-500/45 hover:border-cyan-300 hover:bg-slate-800"
-                }`}
-              >
-                {agg.count}
-              </button>
-            </Html>
-          )}
+          {(agg.count > 1 || agg.isAggregated) &&
+            (showMidpointBadges || isDirect || isSelectedAgg) && (() => {
+              const summary = summarizeAggregatedEdge(agg, nodeMap);
+              const isHoveredBadge = hoveredAggId === agg.id;
+              return (
+                <Html center zIndexRange={isHoveredBadge ? [30, 10] : [4, 0]} position={mid}>
+                  <div className="relative inline-flex flex-col items-center">
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        onSelectAggEdge(agg);
+                      }}
+                      onMouseEnter={() => setHoveredAggId(agg.id)}
+                      onMouseLeave={() => setHoveredAggId((cur) => (cur === agg.id ? null : cur))}
+                      onFocus={() => setHoveredAggId(agg.id)}
+                      onBlur={() => setHoveredAggId((cur) => (cur === agg.id ? null : cur))}
+                      aria-label={`${summary.title}: ${summary.compactLabel}`}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap transition cursor-pointer shadow-sm ${
+                        isSelectedAgg
+                          ? "bg-cyan-400 text-slate-950 border-cyan-100"
+                          : isHoveredBadge
+                            ? "bg-slate-800 text-cyan-200 border-cyan-300"
+                            : "bg-slate-900/90 text-cyan-300 border-cyan-500/45 hover:border-cyan-300 hover:bg-slate-800"
+                      }`}
+                    >
+                      {summary.compactLabel}
+                    </button>
+                    {isHoveredBadge && (
+                      <div
+                        role="tooltip"
+                        onClick={(ev) => ev.stopPropagation()}
+                        className="pointer-events-none absolute bottom-full mb-2 w-72 rounded-xl border border-cyan-500/45 bg-slate-950/95 backdrop-blur-md p-3 text-left text-[11px] text-slate-200 shadow-2xl space-y-1.5 z-50"
+                      >
+                        <div className="font-semibold text-cyan-300">{summary.title}</div>
+                        <div className="text-[10px] text-slate-400 break-all">
+                          {(nodeMap.get(agg.source)?.label || agg.source)} →{" "}
+                          {(nodeMap.get(agg.target)?.label || agg.target)}
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-snug">
+                          {summary.explanation}
+                        </p>
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {summary.kindBreakdown.map((kb) => (
+                            <span
+                              key={kb.kind}
+                              className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-cyan-200"
+                            >
+                              {kb.count} {kb.count === 1 ? kb.singular : kb.plural}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {summary.resolution.confirmed} confirmed • {summary.resolution.heuristic} heuristic •{" "}
+                          {summary.resolution.unresolved} unresolved
+                        </div>
+                        <div className="text-[10px] text-cyan-300/90 pt-0.5">
+                          Click to explore all {summary.totalCount} relationship{summary.totalCount === 1 ? "" : "s"}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </Html>
+              );
+            })()}
         </group>
       );
     });

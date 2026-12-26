@@ -7,7 +7,7 @@
 [![CI](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/LICENSE)
 
-NEUROVERSE is an offline-first, AI-free Python library and CLI for read-only software repository intelligence, static code analysis, architecture and dependency discovery, change-impact simulation, and interactive 3D visualization.
+NEUROVERSE is an offline-first, AI-free **Software Engineering Intelligence Platform** (Python library, CLI, and optional 3D architecture visualization) for read-only repository understanding, static code analysis, architecture and dependency discovery, flow tracing, and change-impact simulation.
 
 ---
 
@@ -139,11 +139,17 @@ Backwards-compatible aliases `Neuroverse` and `Neuron` remain exported alongside
 | **Diagnostics** | AST bug-pattern rules (`NV-BUG-001`–`NV-BUG-005`) and optional offline security-pattern checks (`NV-SEC-001`–`NV-SEC-005`) |
 | **Incremental SQLite Cache** | Content-hash & `ModuleInfo` SQLite cache (`ScanConfig(incremental_cache=True, cache_dir=...)`) with WAL & corruption recovery |
 | **Graph Exports** | Deterministic Schema `1.1` JSON serialization (`ScanResult`, `GraphDocument`) with integrity validation |
-| **Interactive 3D Visualization** | Progressive LOD 3D universe, multi-criteria filtering (language, node/edge type, confidence, severity), Source Viewer, Intelligence Drawer |
+| **Interactive 3D Visualization** | Automatic initial scan, progressive Levels 1–4 with explainable edge labels and `AggregateEdgeInspector`, **Repository Overview**, subtree-aggregated **Intelligent Inspector**, **Architecture Flows & Path Finder**, **Guided Repository Tour**, searchable **Glossary**, and Source Viewer |
 
 ---
 
-## Supported Languages & Frameworks
+## NEUROVERSE 2.0 Explainability Features
+
+- **Repository Overview:** Summarizes project type (with certainty badges), languages, frameworks, subsystems, entry points, database packages, API surface, test suites, and structural risks.
+- **Intelligent Directory & Node Inspector:** Adapts sections by node kind and aggregates directory-level dependencies, dependents, and internal subsystem links from descendant files and modules with exact `file:line` evidence.
+- **Explainable Aggregated Edges:** Replaces bare numeric bubbles with typed relationship labels (such as `26 pkg imports` or `7 refs • 6 API calls`), hover explanations, and an expandable `AggregateEdgeInspector`.
+- **Architecture Flows & Component Path Finder:** Discovers static flows across frontend API calls, backend routes, handlers, and entry points (`GET /api/intelligence/flows`) and traces directed, reverse, or bidirectional paths between components (`POST /api/intelligence/path`).
+- **Guided Repository Tour:** Generates an interactive, step-by-step architectural walkthrough from static scan evidence with 3D highlighting, keyboard navigation, and direct links to the Inspector and Path Finder.
 
 NEUROVERSE explicitly distinguishes **full AST analysis** from **structural analysis**:
 

@@ -126,6 +126,35 @@ def _resolve_target_node(idx: _ImpactGraphIndex, target: str) -> tuple[str, str]
     return target, "unknown"
 
 
+def _normalize_pkg_token(name: str) -> str:
+    return name.strip().lower().replace("_", "-")
+
+
+def _bridge_framework_seeds(idx: _ImpactGraphIndex, fw_node: GraphNode) -> list[str]:
+    """Bridge a framework node to matching package dependencies or framework routes."""
+    slug = fw_node.id.split(":", 2)[-1].lower()
+    label_norm = _normalize_pkg_token(fw_node.label)
+    slug_norm = _normalize_pkg_token(slug)
+    candidates = {slug, fw_node.label.lower(), slug_norm, label_norm}
+
+    seeds: list[str] = []
+    for nid, node in idx.node_map.items():
+        if node.kind.value in ("dependency", "external_package"):
+            pkg_name = nid.split(":", 2)[-1].lower()
+            pkg_norm = _normalize_pkg_token(pkg_name)
+            if (pkg_name in candidates or pkg_norm in candidates) and (
+                nid in idx.reverse_adj or nid in idx.incident_edges
+            ):
+                seeds.append(nid)
+        elif node.kind.value == "route":
+            route_fw = str(node.attributes.get("framework", "")).lower()
+            if route_fw and (
+                _normalize_pkg_token(route_fw) in candidates or route_fw in candidates
+            ):
+                seeds.append(nid)
+    return sorted(set(seeds))
+
+
 def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> ImpactReport:
     """Compute bounded direct, dependency, caller/callee, inheritance, and transitive impact."""
     depth_limit = max(1, min(20, int(max_depth)))
@@ -133,7 +162,8 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
     node_map = idx.node_map
     start_id, target_kind = _resolve_target_node(idx, target)
 
-    # Bridge file:<p> <-> module:<p> so selecting either captures both.
+    # Bridge file:<p> <-> module:<p> so selecting either captures both, and bridge framework
+    # nodes to their underlying package/route nodes when evidence-backed links exist.
     seed_ids = [start_id]
     if start_id.startswith("file:"):
         mod_peer = "module:" + start_id[5:]
@@ -143,6 +173,8 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
         file_peer = "file:" + start_id[7:]
         if file_peer in node_map:
             seed_ids.append(file_peer)
+    elif target_kind == "framework" and start_id in node_map:
+        seed_ids.extend(_bridge_framework_seeds(idx, node_map[start_id]))
     seed_set = set(seed_ids)
 
     direct: set[str] = set()
@@ -264,12 +296,26 @@ def analyze_impact(result: ScanResult, target: str, *, max_depth: int = 10) -> I
 
     target_hotspot = idx.hotspot_by_path.get(target_path) if target_path else None
 
-    summary = (
-        f"Static estimate (not a runtime guarantee): changing `{target}` may touch "
-        f"{len(direct)} direct and {len(transitive)} transitive dependents across "
-        f"{len(affected_paths)} file(s), {len(affected_routes)} route(s), "
-        f"and {len(affected_tests)} test suite(s)."
-    )
+    if len(direct) == 0 and len(transitive) == 0:
+        if target_kind == "framework":
+            summary = (
+                f"Static estimate (not a runtime guarantee): no source modules in this scan "
+                f"directly import a `{target_node.label if target_node else target}` package or "
+                f"define routes tagged with it. Framework detection may come from configuration or "
+                f"manifest metadata."
+            )
+        else:
+            summary = (
+                f"Static estimate (not a runtime guarantee): no incoming static imports, calls, "
+                f"or inheritance edges depend on `{target}`."
+            )
+    else:
+        summary = (
+            f"Static estimate (not a runtime guarantee): changing `{target}` may touch "
+            f"{len(direct)} direct and {len(transitive)} transitive dependents across "
+            f"{len(affected_paths)} file(s), {len(affected_routes)} route(s), "
+            f"and {len(affected_tests)} test suite(s)."
+        )
     return ImpactReport(
         target=start_id,
         target_kind=target_kind,

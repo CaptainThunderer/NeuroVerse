@@ -24,13 +24,16 @@ import { ApiError, NeuroverseClient, resolveConnection } from "./api/client";
 import { AggregateEdgeInspector } from "./components/AggregateEdgeInspector";
 import { GlossaryModal } from "./components/GlossaryModal";
 import { GlossaryTooltip } from "./components/GlossaryTooltip";
+import { GuidedTourPanel } from "./components/GuidedTourPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { IntelligenceDrawer, type IntelligenceTab } from "./components/IntelligenceDrawer";
 import { LegendPanel } from "./components/LegendPanel";
+import { RepositoryOverviewPanel } from "./components/RepositoryOverviewPanel";
 import { SourceViewerPanel } from "./components/SourceViewerPanel";
 import { TestRunnerModal } from "./components/TestRunnerModal";
 import { UniverseCanvas } from "./components/UniverseCanvas";
 import type { VisualQuality } from "./components/HolographicNodes";
+import { generateRepositoryTour } from "./utils/repoTour";
 import {
   computeProgressiveView,
   DEPS_GROUP_ID,
@@ -74,6 +77,15 @@ export function App() {
   const [isolateSelected, setIsolateSelected] = useState(false);
   const [hopDepth, setHopDepth] = useState<1 | 2>(1);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStepIndex, setTourStepIndex] = useState(0);
+  const [tourPaused, setTourPaused] = useState(true);
+  const [requestedPathPair, setRequestedPathPair] = useState<{
+    sourceId: string;
+    targetId: string;
+  } | null>(null);
+  const [levelHelpOpen, setLevelHelpOpen] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [glossaryTermId, setGlossaryTermId] = useState<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
@@ -291,6 +303,10 @@ export function App() {
     setReportLoading(false);
     setFilesChangedNotice(0);
     setRepoPickerOpen(false);
+    setTourOpen(false);
+    setTourStepIndex(0);
+    setTourPaused(true);
+    setRequestedPathPair(null);
   };
 
   const handleScan = async (overridePath?: string) => {
@@ -683,6 +699,45 @@ export function App() {
     }
   };
 
+  const tourSteps = useMemo(() => (scan ? generateRepositoryTour(scan) : []), [scan]);
+
+  const applyTourStep = (index: number, openInspector = false) => {
+    if (tourSteps.length === 0) return;
+    const clamped = Math.max(0, Math.min(index, tourSteps.length - 1));
+    setTourStepIndex(clamped);
+    const step = tourSteps[clamped];
+    if (!step) return;
+    const ids = [step.nodeId, ...step.relatedNodeIds].filter(
+      (id): id is string => Boolean(id)
+    );
+    setExtraHighlightIds(ids);
+    if (step.nodeId && scan) {
+      const targetNode = scan.graph.nodes.find((n) => n.id === step.nodeId);
+      if (targetNode) {
+        expandAncestorsForNode(targetNode);
+        if (openInspector) {
+          setSelectedNode(targetNode);
+          setSelectedAggEdge(null);
+        }
+      }
+    }
+  };
+
+  const handleStartTour = () => {
+    if (tourSteps.length === 0) return;
+    setOverviewOpen(false);
+    setIntelligenceOpen(false);
+    setTourOpen(true);
+    setTourPaused(true);
+    applyTourStep(0, false);
+  };
+
+  const handleExitTour = () => {
+    setTourOpen(false);
+    setTourPaused(true);
+    setExtraHighlightIds([]);
+  };
+
   const handleSelectNodeById = (nodeId: string) => {
     if (!scan) return;
     const found = scan.graph.nodes.find((x) => x.id === nodeId);
@@ -960,6 +1015,34 @@ export function App() {
               </button>
 
               <button
+                onClick={() => setOverviewOpen((o) => !o)}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-1 shrink-0 transition ${
+                  overviewOpen
+                    ? "bg-cyan-500/25 border-cyan-400/60 text-cyan-100"
+                    : "bg-slate-900/85 hover:bg-slate-800 border-slate-700 text-slate-200"
+                }`}
+                title="Open Repository Architecture Overview"
+              >
+                <Globe className="w-3.5 h-3.5 text-cyan-300" />
+                Overview
+              </button>
+
+              <button
+                type="button"
+                onClick={() => (tourOpen ? handleExitTour() : handleStartTour())}
+                disabled={tourSteps.length === 0}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-1 shrink-0 transition disabled:opacity-50 ${
+                  tourOpen
+                    ? "bg-cyan-500/25 border-cyan-400/60 text-cyan-100"
+                    : "bg-slate-900/85 hover:bg-slate-800 border-slate-700 text-slate-200"
+                }`}
+                title="Start Guided Repository Tour"
+              >
+                <Compass className="w-3.5 h-3.5 text-cyan-300" />
+                Tour
+              </button>
+
+              <button
                 onClick={() => setIntelligenceOpen((o) => !o)}
                 className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-1 shrink-0 transition ${
                   intelligenceOpen
@@ -1144,21 +1227,68 @@ export function App() {
         <div className="flex-1 min-h-0 flex items-start justify-between gap-4">
           <div className="flex flex-col gap-2 max-h-full overflow-hidden min-h-0">
             {scan && progressiveView && (
-              <div className="hud-glass pointer-events-auto rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs flex-wrap max-w-md shrink-0">
-                <span className="flex items-center gap-1.5 font-medium text-cyan-300">
-                  <Layers className="w-3.5 h-3.5" />
-                  {progressiveView.levelLabel}
-                </span>
-                <span className="text-[11px] text-slate-400">
-                  ({progressiveView.nodes.length}/{scan.stats.graph_nodes} nodes)
-                </span>
-                {(progressiveView.level > 1 || expandedIds.size > 0) && (
+              <div className="relative flex flex-col gap-1.5 max-w-md shrink-0">
+                <div className="hud-glass pointer-events-auto rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs flex-wrap">
+                  <span className="flex items-center gap-1.5 font-medium text-cyan-300">
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    {progressiveView.level === 1
+                      ? "Overview"
+                      : progressiveView.level === 2
+                        ? "Subsystem"
+                        : progressiveView.level === 3
+                          ? "Files & Symbols"
+                          : "Relationships"}{" "}
+                    — {progressiveView.nodes.length.toLocaleString()} of{" "}
+                    {scan.stats.graph_nodes.toLocaleString()} components shown
+                  </span>
                   <button
-                    onClick={handleCollapseToOverview}
-                    className="ml-auto px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[11px] text-slate-200"
+                    type="button"
+                    onClick={() => setLevelHelpOpen((o) => !o)}
+                    aria-expanded={levelHelpOpen}
+                    aria-label="Explain progressive graph levels"
+                    className="px-1.5 py-0.5 rounded bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-[10px] text-cyan-200"
                   >
-                    Overview
+                    {levelHelpOpen ? "Hide guide" : "Levels ?"}
                   </button>
+                  {(progressiveView.level > 1 || expandedIds.size > 0) && (
+                    <button
+                      onClick={handleCollapseToOverview}
+                      className="ml-auto px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[11px] text-slate-200"
+                    >
+                      Overview
+                    </button>
+                  )}
+                </div>
+                {levelHelpOpen && (
+                  <div className="hud-glass pointer-events-auto rounded-xl p-3 text-[11px] text-slate-300 space-y-1.5 border border-cyan-500/35 shadow-xl">
+                    <p className="text-slate-100 leading-snug">
+                      This overview displays the most important architectural groups. The complete
+                      repository graph contains{" "}
+                      <span className="text-cyan-300 font-semibold">
+                        {scan.stats.graph_nodes.toLocaleString()}
+                      </span>{" "}
+                      nodes — hidden nodes have not been discarded. Expand directories and groups to
+                      unpack aggregated connections into individual relationships.
+                    </p>
+                    <ul className="space-y-0.5 text-[10px] text-slate-300">
+                      <li>
+                        <span className="text-cyan-300 font-semibold">Level 1 — Overview:</span>{" "}
+                        Repository root, top directories, frameworks, and grouped dependencies/routes.
+                      </li>
+                      <li>
+                        <span className="text-cyan-300 font-semibold">Level 2 — Subsystem:</span>{" "}
+                        Double-click or expand directories to inspect child modules and packages.
+                      </li>
+                      <li>
+                        <span className="text-cyan-300 font-semibold">Level 3 — Files & Symbols:</span>{" "}
+                        Expand modules/files to reveal classes, functions, methods, and API calls.
+                      </li>
+                      <li>
+                        <span className="text-cyan-300 font-semibold">Level 4 — Relationships:</span>{" "}
+                        Select a node or edge badge to inspect direct callers, callees, and evidence.
+                      </li>
+                    </ul>
+                  </div>
                 )}
               </div>
             )}
@@ -1272,6 +1402,44 @@ export function App() {
               </div>
             )}
 
+            {scan && tourOpen && !intelligenceOpen && (
+              <GuidedTourPanel
+                steps={tourSteps}
+                currentIndex={tourStepIndex}
+                paused={tourPaused}
+                onSelectIndex={(idx) => applyTourStep(idx, false)}
+                onTogglePause={() => setTourPaused((p) => !p)}
+                onRestart={() => applyTourStep(0, false)}
+                onInspectNode={(nid) => handleSelectNodeById(nid)}
+                onOpenPathFinder={(sourceId, targetId) => {
+                  setRequestedPathPair({ sourceId, targetId });
+                  setIntelligenceTab("flows");
+                  setIntelligenceOpen(true);
+                }}
+                onOpenFlows={() => {
+                  setIntelligenceTab("flows");
+                  setIntelligenceOpen(true);
+                }}
+                onExit={handleExitTour}
+              />
+            )}
+
+            {scan && overviewOpen && !intelligenceOpen && !tourOpen && (
+              <RepositoryOverviewPanel
+                scan={scan}
+                onSelectNodeById={(nid) => {
+                  handleSelectNodeById(nid);
+                }}
+                onOpenSource={(t) => setSourceTarget(t)}
+                onOpenIntelligence={() => {
+                  setOverviewOpen(false);
+                  setIntelligenceOpen(true);
+                }}
+                onStartTour={handleStartTour}
+                onClose={() => setOverviewOpen(false)}
+              />
+            )}
+
             {scan && client && (intelligenceOpen || sourceTarget) && (
               <div className="flex flex-col lg:flex-row gap-3 items-stretch max-h-full min-h-0 flex-1 overflow-hidden">
                 {intelligenceOpen && (
@@ -1289,6 +1457,7 @@ export function App() {
                     onSelectNodeById={handleSelectNodeById}
                     onOpenSource={(t) => setSourceTarget(t)}
                     onHighlightNodes={(ids) => setExtraHighlightIds(ids)}
+                    requestedPathPair={requestedPathPair}
                     onClose={() => {
                       setIntelligenceOpen(false);
                       setExtraHighlightIds([]);
@@ -1313,6 +1482,7 @@ export function App() {
 
           {scan && selectedNode && (
             <InspectorPanel
+              scan={scan}
               node={selectedNode}
               allNodes={scan.graph.nodes}
               edges={scan.graph.edges}
@@ -1336,6 +1506,11 @@ export function App() {
                 setIntelligenceTab("call_chains");
                 setIntelligenceOpen(true);
               }}
+              onExploreFlow={(nid) => {
+                handleSelectNodeById(nid);
+                setIntelligenceTab("flows");
+                setIntelligenceOpen(true);
+              }}
               onSelectNodeById={handleSelectNodeById}
               onOpenSource={(t) => setSourceTarget(t)}
               onClose={() => {
@@ -1353,7 +1528,9 @@ export function App() {
           {scan && !selectedNode && selectedAggEdge && (
             <AggregateEdgeInspector
               edge={selectedAggEdge}
+              allNodes={scan.graph.nodes}
               onClose={() => setSelectedAggEdge(null)}
+              onSelectNodeById={handleSelectNodeById}
               onOpenSource={(t) => setSourceTarget(t)}
               onExpandEndpoints={(src, tgt) => {
                 setExpandedIds((prev) => {

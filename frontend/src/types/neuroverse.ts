@@ -369,10 +369,13 @@ export interface ImpactReport {
   callees?: string[];
   inheritance?: string[];
   affected_files?: string[];
+  affected_functions?: string[];
+  affected_classes?: string[];
   affected_routes: string[];
   affected_features: string[];
   affected_tests: string[];
   affected_node_ids: string[];
+  evidence_summary?: string[];
   circular_dependencies?: string[][];
   complexity_metrics?: ComplexityMetric[];
   hotspot?: HotspotEntry | null;
@@ -389,6 +392,73 @@ export interface SourceFileResponse {
   truncated: boolean;
   is_binary: boolean;
   content: string;
+}
+
+export interface FlowStep {
+  node_id: string;
+  label: string;
+  kind: string;
+  role: string;
+  path?: string | null;
+  line?: number | null;
+  edge_kind?: string | null;
+  resolution_status: string;
+  source_location?: string | null;
+  explanation: string;
+}
+
+export interface ArchitectureFlow {
+  id: string;
+  title: string;
+  entry_node: string;
+  steps: FlowStep[];
+  related_files: string[];
+  related_routes: string[];
+  related_dependencies: string[];
+  completeness: "complete" | "partial";
+  confirmed_count: number;
+  heuristic_count: number;
+  unresolved_count: number;
+  missing_transitions: string[];
+}
+
+export interface ArchitectureFlowReport {
+  flows: ArchitectureFlow[];
+  total_flows: number;
+  summary: string;
+}
+
+export interface PathStep {
+  source_id: string;
+  source_label: string;
+  target_id: string;
+  target_label: string;
+  edge_kind: string;
+  direction: "forward" | "reverse";
+  resolution_status: string;
+  source_location?: string | null;
+  explanation: string;
+}
+
+export interface ComponentPath {
+  id: string;
+  node_ids: string[];
+  labels: string[];
+  steps: PathStep[];
+  confirmed_count: number;
+  heuristic_count: number;
+  unresolved_count: number;
+  is_partial: boolean;
+}
+
+export interface PathFinderReport {
+  source_id: string;
+  target_id: string;
+  direction: string;
+  max_depth: number;
+  paths: ComponentPath[];
+  found: boolean;
+  explanation: string;
 }
 
 export interface SourceTarget {

@@ -274,3 +274,82 @@ class ArchitectureIntelligence(NeuroModel):
     undeclared_imports: list[str] = Field(default_factory=list)
     unresolved_imports: list[str] = Field(default_factory=list)
     features: list[FeatureCluster] = Field(default_factory=list)
+
+
+class FlowStep(NeuroModel):
+    """One evidence-backed step in a static architectural flow."""
+
+    node_id: str
+    label: str
+    kind: str
+    role: str = "module"
+    path: str | None = None
+    line: int | None = None
+    edge_kind: str | None = None
+    resolution_status: str = "confirmed"
+    source_location: str | None = None
+    explanation: str = ""
+
+
+class ArchitectureFlow(NeuroModel):
+    """Discovered static flow from an entry point, API call, or route."""
+
+    id: str
+    title: str
+    entry_node: str
+    steps: list[FlowStep] = Field(default_factory=list)
+    related_files: list[str] = Field(default_factory=list)
+    related_routes: list[str] = Field(default_factory=list)
+    related_dependencies: list[str] = Field(default_factory=list)
+    completeness: str = "complete"
+    confirmed_count: int = 0
+    heuristic_count: int = 0
+    unresolved_count: int = 0
+    missing_transitions: list[str] = Field(default_factory=list)
+
+
+class ArchitectureFlowReport(NeuroModel):
+    """Aggregated architectural flows discovered statically for a repository."""
+
+    flows: list[ArchitectureFlow] = Field(default_factory=list)
+    total_flows: int = 0
+    summary: str = ""
+
+
+class PathStep(NeuroModel):
+    """A single directed or reverse edge transition in a component path."""
+
+    source_id: str
+    source_label: str
+    target_id: str
+    target_label: str
+    edge_kind: str
+    direction: str = "forward"
+    resolution_status: str = "confirmed"
+    source_location: str | None = None
+    explanation: str = ""
+
+
+class ComponentPath(NeuroModel):
+    """One simple path connecting source_id and target_id."""
+
+    id: str
+    node_ids: list[str] = Field(default_factory=list)
+    labels: list[str] = Field(default_factory=list)
+    steps: list[PathStep] = Field(default_factory=list)
+    confirmed_count: int = 0
+    heuristic_count: int = 0
+    unresolved_count: int = 0
+    is_partial: bool = False
+
+
+class PathFinderReport(NeuroModel):
+    """Result of component-to-component path search."""
+
+    source_id: str
+    target_id: str
+    direction: str = "directed"
+    max_depth: int = 6
+    paths: list[ComponentPath] = Field(default_factory=list)
+    found: bool = False
+    explanation: str = ""
