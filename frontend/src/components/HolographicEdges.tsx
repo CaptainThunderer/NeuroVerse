@@ -21,25 +21,43 @@ interface HolographicEdgesProps {
 function buildCurvedPoints(
   a: NodePosition,
   b: NodePosition,
-  highQuality: boolean
-): { points: [number, number, number][]; mid: [number, number, number]; ctrl: THREE.Vector3 } {
+  highQuality: boolean,
+  lateralBias = 0
+): {
+  points: [number, number, number][];
+  mid: [number, number, number];
+  ctrl: THREE.Vector3;
+  arrowPos: [number, number, number];
+  arrowQuat: THREE.Quaternion;
+} {
   const va = new THREE.Vector3(a.x, a.y, a.z);
   const vb = new THREE.Vector3(b.x, b.y, b.z);
   const midVec = va.clone().add(vb).multiplyScalar(0.5);
-  const dist = va.distanceTo(vb);
-  // Subtle upward/outward arc proportional to distance so overlapping edges separate in 3D
-  const lift = Math.min(3.5, dist * 0.14);
-  const ctrl = midVec.clone().add(new THREE.Vector3(0, lift, 0));
-
-  // Offset badge slightly toward target (t=0.65) and perpendicular to edge so it stays clear of hub labels
   const dir = vb.clone().sub(va);
+  const dist = dir.length();
   const perp = new THREE.Vector3(-dir.z, 0, dir.x);
   if (perp.lengthSq() > 1e-4) {
-    perp.normalize().multiplyScalar(0.55);
+    perp.normalize();
+  } else {
+    perp.set(1, 0, 0);
   }
 
+  // Subtle upward/outward arc proportional to distance + lateral bias so bidirectional edges separate cleanly
+  const lift = Math.min(3.5, dist * 0.14);
+  const lateralOffset = lateralBias * Math.min(1.6, Math.max(0.45, dist * 0.08));
+  const ctrl = midVec
+    .clone()
+    .add(new THREE.Vector3(0, lift, 0))
+    .add(perp.clone().multiplyScalar(lateralOffset));
+
+  const badgePerp = perp.clone().multiplyScalar(0.55);
+  const up = new THREE.Vector3(0, 1, 0);
+
   if (!highQuality || dist < 1.5) {
-    const badgePos = va.clone().lerp(vb, 0.65).add(perp);
+    const badgePos = va.clone().lerp(vb, 0.65).add(badgePerp);
+    const arrowVec = va.clone().lerp(vb, 0.72);
+    const tangent = dir.lengthSq() > 1e-6 ? dir.clone().normalize() : up.clone();
+    const arrowQuat = new THREE.Quaternion().setFromUnitVectors(up, tangent);
     return {
       points: [
         [a.x, a.y, a.z],
@@ -47,16 +65,23 @@ function buildCurvedPoints(
       ],
       mid: [badgePos.x, badgePos.y, badgePos.z],
       ctrl,
+      arrowPos: [arrowVec.x, arrowVec.y, arrowVec.z],
+      arrowQuat,
     };
   }
 
   const curve = new THREE.QuadraticBezierCurve3(va, ctrl, vb);
   const sampled = curve.getPoints(14).map((p): [number, number, number] => [p.x, p.y, p.z]);
-  const midSample = curve.getPoint(0.65).add(perp);
+  const midSample = curve.getPoint(0.65).add(badgePerp);
+  const arrowSample = curve.getPoint(0.72);
+  const tangent = curve.getTangent(0.72).normalize();
+  const arrowQuat = new THREE.Quaternion().setFromUnitVectors(up, tangent);
   return {
     points: sampled,
     mid: [midSample.x, midSample.y, midSample.z],
     ctrl,
+    arrowPos: [arrowSample.x, arrowSample.y, arrowSample.z],
+    arrowQuat,
   };
 }
 
@@ -124,6 +149,21 @@ export const HolographicEdges: React.FC<HolographicEdgesProps> = React.memo(
   }) {
     const showMidpointBadges = relationshipEdges.length <= 28;
     const highQuality = quality === "high";
+    const arrowGeom = useMemo(() => new THREE.ConeGeometry(0.16, 0.44, 8), []);
+
+    useEffect(() => {
+      return () => {
+        arrowGeom.dispose();
+      };
+    }, [arrowGeom]);
+
+    const edgePairSet = useMemo(() => {
+      const s = new Set<string>();
+      for (const e of relationshipEdges) {
+        s.add(`${e.source}->${e.target}`);
+      }
+      return s;
+    }, [relationshipEdges]);
 
     const activeCurves: { a: NodePosition; b: NodePosition; ctrl: THREE.Vector3; color: string }[] = [];
 
@@ -169,7 +209,14 @@ export const HolographicEdges: React.FC<HolographicEdgesProps> = React.memo(
       const baseWidth = agg.count > 1 ? Math.min(4.2, 1.4 + Math.log2(agg.count) * 0.7) : 1.35;
       const opacity = isSelectedAgg || isDirect ? 0.96 : isInFocus ? 0.6 : activeNodeId ? 0.1 : 0.62;
 
-      const { points, mid, ctrl } = buildCurvedPoints(a, b, highQuality);
+      const isBiDir = edgePairSet.has(`${agg.target}->${agg.source}`);
+      const lateralBias = isBiDir ? (agg.source < agg.target ? 1 : -1) : isOutgoing ? 0.5 : isIncoming ? -0.5 : 0;
+      const { points, mid, ctrl, arrowPos, arrowQuat } = buildCurvedPoints(
+        a,
+        b,
+        highQuality,
+        lateralBias
+      );
 
       if (highQuality && (isDirect || isSelectedAgg) && activeCurves.length < 24) {
         activeCurves.push({ a, b, ctrl, color });
@@ -187,6 +234,11 @@ export const HolographicEdges: React.FC<HolographicEdgesProps> = React.memo(
             transparent
             opacity={opacity}
           />
+          {(isDirect || isSelectedAgg) && (
+            <mesh position={arrowPos} quaternion={arrowQuat} geometry={arrowGeom}>
+              <meshBasicMaterial color={color} transparent opacity={0.95} />
+            </mesh>
+          )}
           {agg.count > 1 && (showMidpointBadges || isDirect || isSelectedAgg) && (
             <Html center zIndexRange={[4, 0]} position={mid}>
               <button

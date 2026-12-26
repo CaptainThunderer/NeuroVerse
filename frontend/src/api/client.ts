@@ -185,6 +185,7 @@ export class NeuroverseClient {
       version: string;
       repo_path?: string;
       has_scan: boolean;
+      scanning?: boolean;
     }>("/api/health", undefined, { timeoutMs: 8_000, ...opts });
   }
 

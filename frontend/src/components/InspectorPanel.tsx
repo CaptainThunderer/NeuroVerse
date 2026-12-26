@@ -11,6 +11,7 @@ import {
   X,
   ZoomIn,
 } from "lucide-react";
+import { GlossaryTooltip } from "./GlossaryTooltip";
 import type {
   Finding,
   GraphEdge,
@@ -308,37 +309,46 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             Call Chain
           </button>
         )}
-        <button
-          onClick={onToggleIsolate}
-          className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium transition ${
-            isolateSelected
-              ? "bg-cyan-500/30 border-cyan-400 text-cyan-100"
-              : "bg-slate-800/80 hover:bg-slate-700 border-slate-600/50 text-slate-200"
-          }`}
-        >
-          <Crosshair className="w-3.5 h-3.5" />
-          {isolateSelected ? "Isolated" : "Isolate"}
-        </button>
-        <button
-          onClick={onToggleHopDepth}
-          className={`px-2 py-1.5 rounded-lg border text-xs font-medium transition ${
-            hopDepth === 2
-              ? "bg-purple-500/25 border-purple-400 text-purple-100"
-              : "bg-slate-800/80 hover:bg-slate-700 border-slate-600/50 text-slate-300"
-          }`}
-          title="Toggle 1-hop vs 2-hop neighbor focus"
-        >
-          {hopDepth}-Hop
-        </button>
-        {DRILLABLE_KINDS.has(node.kind) && (
+        <span className="inline-flex items-center gap-0.5">
           <button
-            onClick={() => onDrillInto(node)}
-            className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/40 text-emerald-200 text-xs font-medium transition"
-            title="Drill into this scope"
+            onClick={onToggleIsolate}
+            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium transition ${
+              isolateSelected
+                ? "bg-cyan-500/30 border-cyan-400 text-cyan-100"
+                : "bg-slate-800/80 hover:bg-slate-700 border-slate-600/50 text-slate-200"
+            }`}
           >
-            <ZoomIn className="w-3.5 h-3.5" />
-            Open
+            <Crosshair className="w-3.5 h-3.5" />
+            {isolateSelected ? "Isolated" : "Isolate"}
           </button>
+          <GlossaryTooltip term="Isolate" />
+        </span>
+        <span className="inline-flex items-center gap-0.5">
+          <button
+            onClick={onToggleHopDepth}
+            className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-medium transition ${
+              hopDepth === 2
+                ? "bg-purple-500/25 border-purple-400 text-purple-100"
+                : "bg-slate-800/80 hover:bg-slate-700 border-slate-600/50 text-slate-300"
+            }`}
+            title="Toggle 1-hop vs 2-hop neighbor focus"
+          >
+            <span>{hopDepth}-Hop</span>
+          </button>
+          <GlossaryTooltip term={`${hopDepth}-Hop`} />
+        </span>
+        {DRILLABLE_KINDS.has(node.kind) && (
+          <span className="inline-flex items-center gap-0.5">
+            <button
+              onClick={() => onDrillInto(node)}
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/40 text-emerald-200 text-xs font-medium transition"
+              title="Drill into this scope"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+              Open
+            </button>
+            <GlossaryTooltip term="Drill Down" />
+          </span>
         )}
         {node.kind === "directory" && node.path && (
           <button
@@ -408,20 +418,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             ) : hasImpactForNode && impact ? (
               <>
                 <div className="p-2.5 rounded-lg bg-orange-950/35 border border-orange-500/35 space-y-1.5">
-                  <div className="font-semibold text-orange-300 uppercase tracking-wider text-[11px]">
-                    Impact Summary
+                  <div className="font-semibold text-orange-300 uppercase tracking-wider text-[11px] flex items-center gap-1">
+                    <span>Impact Summary</span>
+                    <GlossaryTooltip term="Impact" />
                   </div>
                   <p className="text-slate-200">{impact.summary}</p>
                   <div className="flex flex-wrap gap-2 text-[10px]">
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
                       Confirmed edges: {impact.confirmed_count ?? 0}
+                      <GlossaryTooltip term="Confirmed" />
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
                       Heuristic edges: {impact.heuristic_count ?? 0}
+                      <GlossaryTooltip term="Heuristic" />
                     </span>
                     {impact.hotspot && (
-                      <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-200">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-200">
                         Hotspot: {impact.hotspot.score}/100 (#{impact.hotspot.rank})
+                        <GlossaryTooltip term="Hotspot" />
                       </span>
                     )}
                   </div>
@@ -482,8 +496,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   (grp) =>
                     grp.items.length > 0 && (
                       <section key={grp.label}>
-                        <h4 className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider mb-1">
-                          {grp.label} ({grp.items.length})
+                        <h4 className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider mb-1 flex items-center gap-1">
+                          <span>
+                            {grp.label} ({grp.items.length})
+                          </span>
+                          {grp.label === "Direct Dependents" && (
+                            <GlossaryTooltip term="Direct Impact" />
+                          )}
+                          {grp.label === "2nd-Degree / Transitive" && (
+                            <GlossaryTooltip term="Transitive Impact" />
+                          )}
                         </h4>
                         <div className="space-y-1">
                           {grp.items.slice(0, 20).map((nid) => {

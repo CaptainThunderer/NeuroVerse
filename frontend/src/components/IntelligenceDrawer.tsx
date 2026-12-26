@@ -20,6 +20,7 @@ import type {
   SourceTarget,
 } from "../types/neuroverse";
 import type { NeuroverseClient } from "../api/client";
+import { GlossaryTooltip } from "./GlossaryTooltip";
 
 export type IntelligenceTab =
   | "call_chains"
@@ -389,39 +390,60 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
     [sa?.boundary_violations, bndKind]
   );
 
-  const tabs: { id: IntelligenceTab; label: string; count?: number; icon: React.ReactNode }[] = [
-    { id: "call_chains", label: "Call Chains", icon: <GitBranch className="w-3 h-3" /> },
+  const tabs: {
+    id: IntelligenceTab;
+    label: string;
+    glossaryTerm: string;
+    count?: number;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: "call_chains",
+      label: "Call Chains",
+      glossaryTerm: "Call Chain",
+      icon: <GitBranch className="w-3 h-3" />,
+    },
     {
       id: "dead_code",
       label: "Dead Code",
+      glossaryTerm: "Dead Code",
       count: sa?.dead_code.length ?? 0,
       icon: <Trash2 className="w-3 h-3" />,
     },
     {
       id: "cycles",
       label: "Circular Deps",
+      glossaryTerm: "SCC",
       count: scan.architecture.circular_dependencies.length,
       icon: <RefreshCw className="w-3 h-3" />,
     },
     {
       id: "complexity",
       label: "Complexity",
+      glossaryTerm: "Complexity",
       count: sa?.complexity_metrics.filter((c) => c.exceeded_thresholds.length > 0).length ?? 0,
       icon: <Gauge className="w-3 h-3" />,
     },
     {
       id: "hotspots",
       label: "Hotspots",
+      glossaryTerm: "Hotspot",
       count: sa?.hotspots.length ?? 0,
       icon: <Flame className="w-3 h-3" />,
     },
     {
       id: "boundaries",
       label: "Boundaries",
+      glossaryTerm: "Architecture Boundary",
       count: sa?.boundary_violations.length ?? 0,
       icon: <ShieldAlert className="w-3 h-3" />,
     },
-    { id: "impact", label: "Change Impact", icon: <Layers className="w-3 h-3" /> },
+    {
+      id: "impact",
+      label: "Change Impact",
+      glossaryTerm: "Impact",
+      icon: <Layers className="w-3 h-3" />,
+    },
   ];
 
   return (
@@ -449,23 +471,25 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
       {/* Tabs */}
       <div className="px-2 py-1.5 border-b border-slate-800/70 flex flex-wrap items-center gap-1 shrink-0">
         {tabs.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => onChangeTab(t.id)}
-            className={`px-2 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 shrink-0 transition ${
-              activeTab === t.id
-                ? "bg-cyan-500/20 border border-cyan-400/50 text-cyan-200"
-                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent"
-            }`}
-          >
-            {t.icon}
-            {t.label}
-            {t.count !== undefined && (
-              <span className="text-[10px] px-1 rounded bg-slate-900/80 text-slate-300">
-                {t.count}
-              </span>
-            )}
-          </button>
+          <span key={t.id} className="inline-flex items-center gap-0.5 shrink-0">
+            <button
+              onClick={() => onChangeTab(t.id)}
+              className={`px-2 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 shrink-0 transition ${
+                activeTab === t.id
+                  ? "bg-cyan-500/20 border border-cyan-400/50 text-cyan-200"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent"
+              }`}
+            >
+              {t.icon}
+              {t.label}
+              {t.count !== undefined && (
+                <span className="text-[10px] px-1 rounded bg-slate-900/80 text-slate-300">
+                  {t.count}
+                </span>
+              )}
+            </button>
+            <GlossaryTooltip term={t.glossaryTerm} />
+          </span>
         ))}
       </div>
 

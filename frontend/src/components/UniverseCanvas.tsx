@@ -51,7 +51,9 @@ function labelPriority(
   }
   if (node.id === focusScopeId) return 80;
   if (node.kind === "directory") return 74;
+  if (node.health === "failed") return 70;
   if (selectedId && neighborIds.has(node.id)) return 66;
+  if (node.health === "warning") return 62;
   if (node.kind === "module") return 58;
   if (node.kind === "file") return 48;
   if (node.kind === "route") return 44;
@@ -61,11 +63,13 @@ function labelPriority(
 function CameraController({
   targetPos,
   defaultFraming,
+  hasPositions,
   resetCameraSignal,
   onCameraSettled,
 }: {
   targetPos: THREE.Vector3 | null;
   defaultFraming: { center: THREE.Vector3; camPos: THREE.Vector3 };
+  hasPositions: boolean;
   resetCameraSignal: number;
   onCameraSettled: () => void;
 }) {
@@ -78,13 +82,14 @@ function CameraController({
   const initialFramed = useRef(false);
 
   useEffect(() => {
+    if (!hasPositions) return;
     if (!initialFramed.current || resetCameraSignal > 0) {
       desiredTarget.current.copy(defaultFraming.center);
       desiredCameraPos.current = defaultFraming.camPos.clone();
       isTransitioning.current = true;
       initialFramed.current = true;
     }
-  }, [defaultFraming, resetCameraSignal]);
+  }, [defaultFraming, hasPositions, resetCameraSignal]);
 
   useEffect(() => {
     if (targetPos) {
@@ -317,6 +322,7 @@ function HolographicScene({
       <CameraController
         targetPos={focusVec}
         defaultFraming={defaultFraming}
+        hasPositions={Object.keys(positions).length > 0}
         resetCameraSignal={resetCameraSignal}
         onCameraSettled={onCameraSettled}
       />

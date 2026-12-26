@@ -2,6 +2,7 @@ import React from "react";
 import { FileCode2, GitMerge, X } from "lucide-react";
 import type { SourceTarget } from "../types/neuroverse";
 import type { AggregatedEdge } from "../utils/progressiveGraph";
+import { GlossaryTooltip } from "./GlossaryTooltip";
 
 interface AggregateEdgeInspectorProps {
   edge: AggregatedEdge;
@@ -34,6 +35,7 @@ export const AggregateEdgeInspector: React.FC<AggregateEdgeInspectorProps> = ({
             <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 flex items-center gap-1">
               <GitMerge className="w-3 h-3" />
               Aggregated ({edge.count})
+              <GlossaryTooltip term="Aggregated Edge" />
             </span>
           </div>
           <h2 className="text-sm font-semibold text-white mt-1.5 break-all">

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  BookOpen,
   Check,
   Clock,
   Compass,
@@ -21,6 +22,8 @@ import {
 } from "lucide-react";
 import { ApiError, NeuroverseClient, resolveConnection } from "./api/client";
 import { AggregateEdgeInspector } from "./components/AggregateEdgeInspector";
+import { GlossaryModal } from "./components/GlossaryModal";
+import { GlossaryTooltip } from "./components/GlossaryTooltip";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { IntelligenceDrawer, type IntelligenceTab } from "./components/IntelligenceDrawer";
 import { LegendPanel } from "./components/LegendPanel";
@@ -51,7 +54,14 @@ export function App() {
   const [activeSnapshotId, setActiveSnapshotId] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanStage, setScanStage] = useState<string>("");
+  const [scanProgress, setScanProgress] = useState<{
+    stage: string;
+    completed: number;
+    total: number;
+  } | null>(null);
+  const [initialScanError, setInitialScanError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const autoScanStartedRef = useRef(false);
 
   const [mode, setMode] = useState<VisualizationMode>("universe");
   const [quality, setQuality] = useState<VisualQuality>("high");
@@ -64,6 +74,8 @@ export function App() {
   const [isolateSelected, setIsolateSelected] = useState(false);
   const [hopDepth, setHopDepth] = useState<1 | 2>(1);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [glossaryTermId, setGlossaryTermId] = useState<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
   const [resetCameraSignal, setResetCameraSignal] = useState(0);
 
@@ -111,6 +123,7 @@ export function App() {
     let active = true;
     setConnectionState("connecting");
     setConnectionDetail(null);
+    setInitialScanError(null);
     resolveConnection()
       .then(async (conn) => {
         if (!active) return;
@@ -121,21 +134,109 @@ export function App() {
           if (!active) return;
           setConnectionState("ready");
           if (h.repo_path) setRepoPath(h.repo_path);
+
+          // Connect progress WebSocket before initiating any scan so live stage updates are captured.
+          ws = c.connectWebSocket((event, data) => {
+            if (!active) return;
+            if (event === "scan_progress") {
+              const stage = String(data.stage || "");
+              setScanStage(stage);
+              setScanProgress({
+                stage,
+                completed: Number(data.completed ?? 0),
+                total: Number(data.total ?? 0),
+              });
+            } else if (event === "scan_completed") {
+              void (async () => {
+                try {
+                  const latest = await c.latestScan();
+                  if (!active) return;
+                  setScan(latest.result);
+                  setActiveSnapshotId(
+                    typeof data.snapshot_id === "string" ? data.snapshot_id : null
+                  );
+                  const hist = await c.history();
+                  if (active) setSnapshots(hist.snapshots);
+                } catch {
+                  // ignore transient restore error if direct scan response already handled it
+                } finally {
+                  if (active) {
+                    setScanning(false);
+                    setScanStage("");
+                    setScanProgress(null);
+                  }
+                }
+              })();
+            } else if (event === "files_changed") {
+              const cnt = Array.isArray(data.paths) ? data.paths.length : 1;
+              setFilesChangedNotice((prev) => prev + cnt);
+            }
+          });
+
+          // Wait briefly for WebSocket handshake so initial scan progress frames are received.
+          await new Promise<void>((resolve) => {
+            if (!ws || ws.readyState === WebSocket.OPEN) {
+              resolve();
+              return;
+            }
+            const timer = window.setTimeout(resolve, 400);
+            ws.addEventListener(
+              "open",
+              () => {
+                window.clearTimeout(timer);
+                resolve();
+              },
+              { once: true }
+            );
+            ws.addEventListener(
+              "error",
+              () => {
+                window.clearTimeout(timer);
+                resolve();
+              },
+              { once: true }
+            );
+          });
+          if (!active) return;
+
           if (h.has_scan) {
             const latest = await c.latestScan();
             if (!active) return;
             setScan(latest.result);
             const hist = await c.history();
             if (active) setSnapshots(hist.snapshots);
-          }
-          ws = c.connectWebSocket((event, data) => {
-            if (event === "scan_progress") {
-              setScanStage(String(data.stage || ""));
-            } else if (event === "files_changed") {
-              const cnt = Array.isArray(data.paths) ? data.paths.length : 1;
-              setFilesChangedNotice((prev) => prev + cnt);
+          } else if (h.scanning) {
+            setScanning(true);
+            setScanStage("in progress");
+          } else if (h.repo_path && !autoScanStartedRef.current) {
+            autoScanStartedRef.current = true;
+            setScanning(true);
+            setError(null);
+            setInitialScanError(null);
+            setScanStage("starting");
+            setScanProgress(null);
+            try {
+              const res = await c.scan(h.repo_path);
+              if (!active) return;
+              resetAnalysisUiState();
+              setScan(res.result);
+              setActiveSnapshotId(res.snapshot_id ?? null);
+              setResetCameraSignal((n) => n + 1);
+              const hist = await c.history();
+              if (active) setSnapshots(hist.snapshots);
+            } catch (scanErr) {
+              if (!active) return;
+              const msg = scanErr instanceof Error ? scanErr.message : String(scanErr);
+              setInitialScanError(msg);
+              setError(msg);
+            } finally {
+              if (active) {
+                setScanning(false);
+                setScanStage("");
+                setScanProgress(null);
+              }
             }
-          });
+          }
         } catch (err) {
           if (!active) return;
           if (err instanceof ApiError && err.status === 401) {
@@ -202,12 +303,15 @@ export function App() {
     }
     setScanning(true);
     setError(null);
+    setInitialScanError(null);
     setScanStage("starting");
+    setScanProgress(null);
     try {
       const res = await client.scan(targetPath);
       resetAnalysisUiState();
       setScan(res.result);
       setActiveSnapshotId(res.snapshot_id ?? null);
+      setResetCameraSignal((n) => n + 1);
       const hist = await client.history();
       setSnapshots(hist.snapshots);
     } catch (err) {
@@ -215,6 +319,7 @@ export function App() {
     } finally {
       setScanning(false);
       setScanStage("");
+      setScanProgress(null);
     }
   };
 
@@ -686,6 +791,27 @@ export function App() {
                 Retry Connection
               </button>
             </div>
+          ) : initialScanError ? (
+            <div className="mt-4 max-w-md rounded-2xl border border-red-500/40 bg-red-950/30 p-4 space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-red-300">
+                Initial Repository Scan Failed
+              </p>
+              <p className="text-xs text-slate-300 break-words">{initialScanError}</p>
+              <p className="text-[11px] text-slate-400 font-mono truncate">{repoPath}</p>
+              <button
+                onClick={() => {
+                  setInitialScanError(null);
+                  void handleScan(repoPath);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-xs font-semibold"
+              >
+                Retry Initial Scan
+              </button>
+            </div>
+          ) : scanning ? (
+            <p className="text-sm text-cyan-300 max-w-md mt-2">
+              Automatically scanning <span className="font-mono">{repoPath}</span>...
+            </p>
           ) : (
             <p className="text-sm text-slate-400 max-w-md mt-2">
               Enter a repository path above and launch a read-only scan to materialize your software architecture in 3D.
@@ -705,6 +831,9 @@ export function App() {
               </div>
               <div className="text-[11px] text-slate-300 mt-0.5">
                 Stage: {scanStage || "initializing"}
+                {scanProgress && scanProgress.total > 0
+                  ? ` (${scanProgress.completed}/${scanProgress.total})`
+                  : ""}
               </div>
             </div>
           </div>
@@ -714,7 +843,7 @@ export function App() {
       {/* Non-overlapping Flex HUD Overlay */}
       <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-3 sm:p-4 gap-3">
         {/* Top Floating Command Bar */}
-        <header className="hud-glass pointer-events-auto relative rounded-2xl px-3 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
+        <header className="hud-glass pointer-events-auto relative rounded-2xl px-3 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-initial">
             <span className="text-sm font-bold tracking-wider text-cyan-300 shrink-0">
               NEUROVERSE
@@ -778,6 +907,18 @@ export function App() {
               className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 active:scale-[0.98] border border-cyan-400/50 text-cyan-100 text-xs font-semibold transition disabled:opacity-50 shrink-0"
             >
               {scanning ? `Scanning (${scanStage || "..."})` : "Scan"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setGlossaryTermId(null);
+                setGlossaryOpen(true);
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-xs text-cyan-200 flex items-center gap-1 shrink-0 transition"
+              title="Open Understanding NEUROVERSE Glossary"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
+              Glossary
             </button>
           </div>
 
@@ -1097,8 +1238,15 @@ export function App() {
 
             {scan && mode === "timeline" && (
               <div className="hud-glass pointer-events-auto w-72 rounded-xl p-3 text-xs space-y-2 max-h-72 overflow-y-auto hud-scroll shrink-0">
-                <div className="font-semibold text-cyan-300 uppercase tracking-wider text-[11px]">
-                  Historical Snapshots ({snapshots.length})
+                <div className="font-semibold text-cyan-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                  <span>Historical Snapshots ({snapshots.length})</span>
+                  <GlossaryTooltip
+                    term="Snapshot"
+                    onOpenGlossary={(id) => {
+                      setGlossaryTermId(id);
+                      setGlossaryOpen(true);
+                    }}
+                  />
                 </div>
                 {snapshots.length === 0 ? (
                   <p className="text-slate-400 text-[11px]">No historical snapshots stored yet.</p>
@@ -1235,7 +1383,18 @@ export function App() {
                 </>
               ) : (
                 <>
-                  <div className="font-semibold text-cyan-300">{scan.repository.name}</div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-cyan-300">{scan.repository.name}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">
+                      {scanning ? "Scanning" : "Scanned"}
+                    </span>
+                  </div>
+                  <div
+                    className="text-[10px] text-slate-400 font-mono truncate max-w-[18rem]"
+                    title={scan.repository.root_path}
+                  >
+                    {scan.repository.root_path}
+                  </div>
                   <div>
                     {scan.stats.files_total} files • {scan.stats.python_modules} modules •{" "}
                     {scan.stats.routes} routes
@@ -1310,6 +1469,11 @@ export function App() {
       </div>
 
       {/* Modals */}
+      <GlossaryModal
+        open={glossaryOpen}
+        initialTermId={glossaryTermId}
+        onClose={() => setGlossaryOpen(false)}
+      />
       {showTests && client && scan && (
         <TestRunnerModal
           client={client}

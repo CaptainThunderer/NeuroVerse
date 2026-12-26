@@ -86,6 +86,7 @@ class ServerState:
         self.repo_path: Path | None = resolve_root(initial_repo) if initial_repo else None
         self.latest_result: ScanResult | None = None
         self.latest_snapshot_id: str | None = None
+        self.scan_in_progress: bool = False
         self.scan_version: int = 0
         self.impact_cache: dict[tuple[int, str], dict[str, Any]] = {}
         self.call_chain_cache: dict[tuple[int, str, str, int, bool], dict[str, Any]] = {}
@@ -178,6 +179,7 @@ def create_app(
             "version": __version__,
             "repo_path": str(state.repo_path) if state.repo_path else None,
             "has_scan": state.latest_result is not None,
+            "scanning": state.scan_in_progress,
         }
 
     @app.post("/api/scan", dependencies=[Depends(require_token)])
@@ -199,10 +201,13 @@ def create_app(
                 {"stage": p.stage, "completed": p.completed, "total": p.total},
             )
 
+        state.scan_in_progress = True
         try:
             result = await asyncio.to_thread(scan_repository, root, cfg, progress=on_progress)
         except NeuroverseError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            state.scan_in_progress = False
 
         store = state.store()
         snap_id: str | None = None

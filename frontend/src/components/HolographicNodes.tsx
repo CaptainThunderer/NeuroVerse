@@ -282,7 +282,7 @@ export const HolographicNodes: React.FC<HolographicNodesProps> = ({
             </group>
 
             {/* Selection / Alert Holographic Halo */}
-            {(isSelected || isImpacted || node.health === "failed") && (
+            {(isSelected || isImpacted || node.health === "failed" || (quality === "high" && node.health === "warning")) && (
               <mesh
                 ref={isSelected ? pulseRingRef : undefined}
                 geometry={geometries.ring}
@@ -290,10 +290,18 @@ export const HolographicNodes: React.FC<HolographicNodesProps> = ({
                 rotation={[Math.PI / 2, 0, 0]}
               >
                 <meshBasicMaterial
-                  color={node.health === "failed" ? "#ef4444" : isImpacted ? "#f97316" : "#00f0ff"}
+                  color={
+                    node.health === "failed"
+                      ? "#ef4444"
+                      : isImpacted
+                        ? "#f97316"
+                        : node.health === "warning"
+                          ? "#f59e0b"
+                          : "#00f0ff"
+                  }
                   side={THREE.DoubleSide}
                   transparent
-                  opacity={0.88}
+                  opacity={node.health === "warning" && !isSelected && !isImpacted ? 0.45 : 0.88}
                 />
               </mesh>
             )}
