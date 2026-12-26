@@ -3,6 +3,17 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/);
 versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_version`.
 
+## [Unreleased]
+
+## [2.0.0] - 2026-12-27
+
+### Added (NEUROVERSE 2.0 — Explainability, Flows & Guided Tour)
+- **Milestone 1 (Explainable Relationships & Impact)**: Replaced bare numerical edge bubbles with typed labels (e.g., `26 pkg imports`, `7 refs • 6 API calls`) and hover explanations; upgraded `AggregateEdgeInspector` with source-file/target counts, kind & resolution filters, and full list expansion (`Explore all N relationships`); clarified progressive Levels 1–4 (`Overview — X of Y components shown`); bridged framework nodes to matching package/route seeds in `analyze_impact()`.
+- **Milestone 2 (Repository Overview & Intelligent Inspector)**: Added deterministic `repoInsights.ts` and `RepositoryOverviewPanel` (project identity, certainty, languages, frameworks, subsystems, entry points, databases, APIs, tests, and health risks); reorganized `InspectorPanel` into node-kind-aware sections with subtree-aggregated directory dependencies, dependents, internal links, and evidence-backed test associations.
+- **Milestone 3 (Architecture Flows & Path Finder)**: Added `src/neuroverse/intelligence/flow.py`, authenticated `GET /api/intelligence/flows` and `POST /api/intelligence/path` endpoints with scan-versioned caching, and the `Architecture Flows` tab in `IntelligenceDrawer` with 3D highlighting and click-to-inspect steps.
+- **Milestone 4 (Guided Repository Tour)**: Added deterministic `repoTour.ts` and `GuidedTourPanel` integrated with `RepositoryOverviewPanel`, 3D node highlighting, `InspectorPanel`, and Path Finder / Architecture Flows.
+- **Onboarding & Visualization Reliability**: Automatic initial repository scanning on `neuroverse visualize` launch, `ErrorBoundary` and startup connection/auth recovery, and centralized searchable `Understanding NEUROVERSE` glossary & tooltips.
+
 ## [1.0.2] - 2026-12-08
 
 ### Fixed & Improved (Windows Onboarding, Visualization Reliability & Python 3.14)
