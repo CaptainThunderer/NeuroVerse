@@ -2,13 +2,19 @@
 
 > **See your code. Understand its connections.**
 
-[![Latest Release](https://img.shields.io/github/v/release/CaptainThunderer/NeuroVerse?label=release)](https://github.com/CaptainThunderer/NeuroVerse/releases/tag/v2.1.0)
+[![Latest Release](https://img.shields.io/github/v/release/CaptainThunderer/NeuroVerse?label=release)](https://github.com/CaptainThunderer/NeuroVerse/releases/tag/v2.2.0)
 [![PyPI version](https://img.shields.io/pypi/v/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![Python versions](https://img.shields.io/pypi/pyversions/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![CI](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/LICENSE)
 
-NEUROVERSE is an offline-first, AI-free **Software Engineering Intelligence Platform** (Python library, CLI, and optional 3D architecture visualization) for read-only repository understanding, static code analysis, architecture and dependency discovery, flow tracing, and change-impact simulation.
+NEUROVERSE is an offline-first, AI-free **Software Engineering Intelligence Platform** (Python library, CLI, and optional 3D architecture visualization) for read-only repository understanding, static code analysis, architecture and dependency discovery, data-flow & conservative taint analysis, flow tracing, and change-impact simulation.
+
+### Highlights in 2.2.0
+- **Python & JS/TS Data-Flow and Taint Intelligence:** Intraprocedural and interprocedural data-flow & conservative taint analysis across Python (`ast`), JavaScript, TypeScript, and TSX (Tree-sitter), with **advisory-only** sanitizers (`confidence="low"` with context caveats).
+- **Advanced JS/TS Module Resolution:** Multi-level ES module barrel chains (named, aliased, default, star, namespace re-export member chaining), strict `ambiguous` star-export detection, offline CommonJS (`require`, `exports.*`, `module.exports`), literal `await import('./mod')` resolution, and end-to-end `resolution_chain` evidence.
+- **Unified Intelligence Workspaces & Theme System:** Interactive Dependencies (manifest/lockfile reconciliation), Diff Impact, Coverage (`coverage.py` JSON / LCOV), API Specs (OpenAPI / GraphQL / Proto), Data Flow (with Resolution Chains & Ambiguity), Taint, and Runtime Traces tabs with persistent Dark / Light themes and fail-closed optional test execution.
+- **Known Limitations:** `tsconfig.json` `paths` aliases, full Promise/callback propagation, and computed `require()`/`import()` specifiers remain unsupported or deferred; static analysis never executes target repository code or proves runtime exploitability.
 
 ---
 

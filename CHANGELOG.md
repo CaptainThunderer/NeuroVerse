@@ -5,7 +5,9 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [Unreleased]
 
-### Added (2.2.0 Development on `feat/2.2-accuracy-reliability`)
+## [2.2.0] - 2026-12-28
+
+### Added (Accuracy, Reliability, Data Flow, JS/TS Interprocedural & Module Resolution)
 - **Function-Scoped Structural Call Extraction**: Replaced shared file-level call candidate lists across all 11 call-extracting structural adapters with balanced brace-body (`extract_brace_body`) and Ruby `def ... end` scoping.
 - **Unified Evidence & Provenance Model**: Additive Schema `1.1`-compatible `Provenance`, `AnalysisCompleteness`, `Evidence` fields, and `ResolutionStatus` values (`resolved_structural`, `runtime_observed`, `unsupported`); `GraphBuilder` now labels structural import edges honestly as `polyglot-structural` / `PATTERN` / `structural`.
 - **Offline Multi-Language Manifests, Stdlib Tables & Lockfiles**: Integrated `go.mod`, `Cargo.toml`, `pom.xml`, `composer.json`, `Gemfile`, `*.csproj`, and `Package.swift` into `ManifestAnalyzer` and `GraphBuilder`; added stdlib root tables for Go, Rust, C#, Ruby, Kotlin, Swift, Scala, and Node.js built-ins; added 12 offline lockfile parsers (`go.sum`, `Cargo.lock`, `composer.lock`, `Gemfile.lock`, `packages.lock.json`, `Package.resolved`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`) and `reconcile_manifest_and_lockfiles()`.
@@ -44,9 +46,16 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
   - Supports ES module named, aliased, default, and namespace imports/exports, relative `.js`/`.ts`/`.tsx` resolution, dynamic `import()` reported honestly as `unsupported`, bounded fixed-point propagation (`MAX_JS_FIXED_POINT_ROUNDS = 6`), direct/mutual recursion and cyclic-import termination, call-site isolation, and advisory-only sanitizers.
   - Added `Project.analyze_jsts_interprocedural_dataflow()`, `Project.analyze_jsts_interprocedural_taint()`, extended `GET /api/intelligence/interproc` with JS/TS coverage and distinct `language` fields, updated `DataFlowExplorer.tsx` and `TaintExplorer.tsx` with `[language]` badges on interprocedural items, bumped `ANALYZER_CACHE_VERSION` to `"2.2-jsts-interproc-v1"`, and added `tests/evaluation/test_milestone9_jsts_interproc.py`.
 - **Advanced JS/TS Module Resolution Intelligence (Milestone 10)**:
-  - Added `src/neuroverse/intelligence/js_modules.py` and integrated it into `js_interprocedural.py` for multi-level ES module barrel chains (`export { a as b } from`, `export { default } from`, `export * from`, `export * as ns from`) with strict `ambiguous` star-export conflict detection, cycle tracking, and `MAX_REEXPORT_DEPTH = 12`.
+  - Added `src/neuroverse/intelligence/js_modules.py` and integrated it into `js_interprocedural.py` for multi-level ES module barrel chains (`export { a as b } from`, `export { default } from`, `export * from`, `export * as ns from`, including namespace re-export member chaining) with strict `ambiguous` star-export conflict detection, cycle tracking, and `MAX_REEXPORT_DEPTH = 12` (11 intermediate barrels / 12 hops).
   - Added conservative offline CommonJS support (`require('./mod')`, destructured & aliased `const { a: b } = require('./mod')`, `exports.*`, `module.exports = { ... }`, `module.exports = fn`, with `module.exports` reassignment superseding prior named exports) and literal dynamic `await import('./mod')` resolution while keeping computed `import(expr)` flagged `unsupported`.
-  - Enforced repository-root containment against `..` traversal, bumped `ANALYZER_CACHE_VERSION` to `"2.2-jsts-modules-v1"`, and added `tests/evaluation/test_milestone10_modules.py`.
+  - Preserved `resolution_strategy`, `resolution_chain`, `candidates`, and `reason` end to end through `CallResolution`, `GET /api/intelligence/interproc`, and the new **Resolution Chains & Ambiguity** section inside `DataFlowExplorer.tsx`.
+  - Enforced repository-root containment against `..` traversal, bumped `ANALYZER_CACHE_VERSION` to `"2.2-jsts-modules-v1"`, and added `tests/evaluation/test_milestone10_modules.py` and `tests/evaluation/test_milestone10_gap_closure.py`.
+
+### Known Limitations
+- `tsconfig.json` `paths` aliases and full Promise/callback interprocedural propagation remain deferred.
+- Dynamic/computed `require(expr)` and `import(expr)` specifiers remain unsupported/unresolved.
+- All built-in taint sanitizers (Python and JS/TS) remain advisory-only (`confidence="low"` with context caveats).
+- Static findings never prove runtime exploitability; runtime trace import and coverage remain strictly separate from static inference.
 
 ## [2.1.0] - 2026-12-27
 

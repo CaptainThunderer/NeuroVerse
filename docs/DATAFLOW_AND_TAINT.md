@@ -1,6 +1,6 @@
 # Intraprocedural Data-Flow & Conservative Taint Analysis
 
-**Status:** Unreleased development on `feat/2.2-accuracy-reliability` (Python stdlib `ast` only).
+**Status:** Released in NEUROVERSE `2.2.0` (Python stdlib `ast` & Tree-sitter JS/TS/TSX).
 
 ## Scope
 - Tracks **intraprocedural** flows inside each function/method (`param`, `assign`, `reassign` with versioned `var#1`/`var#2`, `call_arg`, `return`, conditional branch context).

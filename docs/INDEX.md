@@ -16,12 +16,12 @@ Central directory for all user, architecture, security, performance, release, an
 
 - **[Architecture Overview](ARCHITECTURE.md):** Explains the read-only pipeline, modular `AnalyzerRegistry`, Python AST and Tree-sitter JS/TS parsing, structural language adapters, static intelligence modules, and evidence-backed graph construction.
 - **[Language Support Matrix](LANGUAGE_SUPPORT.md):** Documents exact analysis depths (`full_ast`, `structural`, `manifest_only`, `file_only`) across Python, JS/TS, Go, Rust, Java, C, C++, C#, PHP, Ruby, Kotlin, Swift, Scala, Shell, and SQL, plus the `tree-sitter-language-pack` evaluation and polyglot benchmark baseline.
-- **[Accuracy Audit (2.2.0 dev)](ACCURACY_AUDIT.md):** Baseline audit and defect reproduction evidence for `feat/2.2-accuracy-reliability`.
-- **[Evidence & Accuracy Model (2.2.0 dev)](ACCURACY_MODEL.md):** Unified `Provenance`, `AnalysisCompleteness`, `Evidence`, and `ResolutionStatus` semantics.
-- **[Interface-Aware Impact Analysis (2.2.0 dev)](IMPACT_ANALYSIS.md):** Symbol-level change classification and optional read-only Git diff impact.
-- **[Test Execution Security (2.2.0 dev)](TEST_EXECUTION_SECURITY.md):** Fail-closed isolation contract, credential env filtering, and host limitations for optional test execution.
-- **[Data-Flow & Taint Analysis (2.2.0 dev)](DATAFLOW_AND_TAINT.md):** Intraprocedural Python AST data-flow engine and context-sensitive taint rules.
-- **[Runtime Trace Format (2.2.0 dev)](RUNTIME_TRACE_FORMAT.md):** Safe JSONL runtime trace ingestion schema, limits, and stale-revision handling.
+- **[Accuracy Audit](ACCURACY_AUDIT.md):** Baseline audit and defect reproduction evidence for `2.2.0`.
+- **[Evidence & Accuracy Model](ACCURACY_MODEL.md):** Unified `Provenance`, `AnalysisCompleteness`, `Evidence`, and `ResolutionStatus` semantics.
+- **[Interface-Aware Impact Analysis](IMPACT_ANALYSIS.md):** Symbol-level change classification and optional read-only Git diff impact.
+- **[Test Execution Security](TEST_EXECUTION_SECURITY.md):** Fail-closed isolation contract, credential env filtering, and host limitations for optional test execution.
+- **[Data-Flow & Taint Analysis](DATAFLOW_AND_TAINT.md):** Python & JS/TS intraprocedural/interprocedural data-flow, advisory-only taint rules, and ES/CommonJS module resolution.
+- **[Runtime Trace Format](RUNTIME_TRACE_FORMAT.md):** Safe JSONL runtime trace ingestion schema, limits, and stale-revision handling.
 
 ---
 
