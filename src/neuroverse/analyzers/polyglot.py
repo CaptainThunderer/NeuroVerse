@@ -81,7 +81,14 @@ def strip_comments_only(text: str, *, allow_hash_comments: bool = False) -> str:
     return "".join(out)
 
 
-def strip_comments_and_strings(text: str, *, allow_hash_comments: bool = False) -> str:
+def strip_comments_and_strings(
+    text: str,
+    *,
+    allow_hash_comments: bool = False,
+    allow_backtick_strings: bool = False,
+    allow_triple_quotes: bool = False,
+    ignore_rust_lifetimes: bool = False,
+) -> str:
     """Replace string literals and comments with spaces while preserving line numbers."""
     out: list[str] = []
     i = 0
@@ -108,6 +115,41 @@ def strip_comments_and_strings(text: str, *, allow_hash_comments: bool = False) 
         if allow_hash_comments and ch == "#":
             while i < n and text[i] != "\n":
                 out.append(" ")
+                i += 1
+            continue
+        if allow_triple_quotes and text[i : i + 3] == '"""':
+            out.append("   ")
+            i += 3
+            while i < n:
+                if text[i : i + 3] == '"""':
+                    out.append("   ")
+                    i += 3
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        if allow_backtick_strings and ch == "`":
+            out.append(" ")
+            i += 1
+            while i < n:
+                c = text[i]
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+                if c == "`":
+                    break
+            continue
+        if (
+            ignore_rust_lifetimes
+            and ch == "'"
+            and nxt
+            and (nxt.isalpha() or nxt == "_")
+            and (i + 2 >= n or text[i + 2] != "'")
+        ):
+            # Rust lifetime token (e.g. 'a, 'static), not a char literal ('x')
+            out.append("'")
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] == "_"):
+                out.append(text[i])
                 i += 1
             continue
         if ch in ('"', "'"):
@@ -570,19 +612,46 @@ ADAPTERS: dict[str, LanguageAdapter] = {
 }
 
 
+def get_all_adapters() -> dict[str, LanguageAdapter]:
+    """Return core + extended structural language adapters."""
+    if len(ADAPTERS) <= 4:
+        from neuroverse.analyzers.polyglot_extended import EXTENDED_ADAPTERS
+
+        ADAPTERS.update(EXTENDED_ADAPTERS)
+    return ADAPTERS
+
+
 class PolyglotAnalyzer(Analyzer):
-    """Structural analyzer for Java, C, C++, and PHP."""
+    """Structural analyzer for 13 compiled, scripting, shell, and SQL languages."""
 
     name: ClassVar[str] = "polyglot-structural"
-    description: ClassVar[str] = "Structural analysis for Java, C, C++, and PHP source files."
+    description: ClassVar[str] = (
+        "Structural analysis for Java, C, C++, PHP, Go, Rust, C#, Ruby, Kotlin, "
+        "Swift, Scala, Shell, and SQL source files."
+    )
     capabilities: ClassVar[tuple[str, ...]] = ("structural", "imports", "symbols", "calls")
-    languages: ClassVar[tuple[str, ...]] = ("java", "c", "cpp", "php")
+    languages: ClassVar[tuple[str, ...]] = (
+        "java",
+        "c",
+        "cpp",
+        "php",
+        "go",
+        "rust",
+        "csharp",
+        "ruby",
+        "kotlin",
+        "swift",
+        "scala",
+        "shell",
+        "sql",
+    )
     order: ClassVar[int] = 45
 
     def analyze(self, context: AnalyzerContext) -> AnalyzerResult:
         result = AnalyzerResult()
+        adapters = get_all_adapters()
         target_files = [
-            f for f in context.files if f.skipped_reason is None and f.language in ADAPTERS
+            f for f in context.files if f.skipped_reason is None and f.language in adapters
         ]
         if not target_files:
             return result
@@ -592,7 +661,7 @@ class PolyglotAnalyzer(Analyzer):
         index: dict[str, str] = {}
         for file in target_files:
             assert file.language is not None
-            adapter = ADAPTERS[file.language]
+            adapter = adapters[file.language]
             try:
                 raw = read_bytes_safe(context.root / file.path, context.config.max_file_size_bytes)
                 text = raw.decode("utf-8", errors="replace")
@@ -604,7 +673,7 @@ class PolyglotAnalyzer(Analyzer):
                 index.setdefault(alias, unit.path)
 
         for unit in units:
-            adapter = ADAPTERS[unit.language]
+            adapter = adapters[unit.language]
             imports = [
                 adapter.resolve_import(unit, raw_t, line, is_rel, index, path_set)
                 for raw_t, line, is_rel in unit.raw_imports

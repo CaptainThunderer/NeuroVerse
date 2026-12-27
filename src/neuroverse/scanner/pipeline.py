@@ -16,6 +16,7 @@ from pathlib import Path
 from neuroverse._version import SCHEMA_VERSION
 from neuroverse.analyzers.api_matching import match_api
 from neuroverse.analyzers.base import AnalyzerContext, AnalyzerResult
+from neuroverse.analyzers.languages import DEFAULT_LANGUAGE_REGISTRY
 from neuroverse.analyzers.registry import AnalyzerRegistry, default_registry
 from neuroverse.config import ScanConfig
 from neuroverse.diagnostics.api_findings import build_api_findings
@@ -152,19 +153,7 @@ def _describe_file(
     )
 
 
-_CAPABILITIES: dict[str, str] = {
-    "python": "full_ast",
-    "javascript": "full_ast",
-    "typescript": "full_ast",
-    "java": "structural",
-    "c": "structural",
-    "cpp": "structural",
-    "php": "structural",
-    "json": "manifest_only",
-    "yaml": "manifest_only",
-    "toml": "manifest_only",
-    "ini": "manifest_only",
-}
+_CAPABILITIES: dict[str, str] = DEFAULT_LANGUAGE_REGISTRY.capability_map()
 
 
 def _language_stats(files: list[FileInfo]) -> list[LanguageStat]:
