@@ -20,6 +20,8 @@ Central directory for all user, architecture, security, performance, release, an
 - **[Evidence & Accuracy Model (2.2.0 dev)](ACCURACY_MODEL.md):** Unified `Provenance`, `AnalysisCompleteness`, `Evidence`, and `ResolutionStatus` semantics.
 - **[Interface-Aware Impact Analysis (2.2.0 dev)](IMPACT_ANALYSIS.md):** Symbol-level change classification and optional read-only Git diff impact.
 - **[Test Execution Security (2.2.0 dev)](TEST_EXECUTION_SECURITY.md):** Fail-closed isolation contract, credential env filtering, and host limitations for optional test execution.
+- **[Data-Flow & Taint Analysis (2.2.0 dev)](DATAFLOW_AND_TAINT.md):** Intraprocedural Python AST data-flow engine and context-sensitive taint rules.
+- **[Runtime Trace Format (2.2.0 dev)](RUNTIME_TRACE_FORMAT.md):** Safe JSONL runtime trace ingestion schema, limits, and stale-revision handling.
 
 ---
 

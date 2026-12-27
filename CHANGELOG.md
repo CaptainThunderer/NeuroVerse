@@ -15,6 +15,12 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
   - Hardened `ScanCache` (`src/neuroverse/storage/cache.py`) to include `__version__` in `CACHE_FORMAT_VERSION` and added per-repo `config_fingerprint` invalidation via `ensure_repo_config()`.
   - Added `src/neuroverse/storage/snapshot.py` (`capture_snapshot`, `verify_snapshot`) for deterministic stat-based drift detection (explicitly not claiming OS-level atomic filesystem snapshots).
   - Added `src/neuroverse/testing/isolation.py` (`IsolationCapabilities`, `HostSubprocessProvider`, `ensure_enforced_isolation`, `filter_sensitive_env`) and wired `require_isolation` (fail-closed) + credential env filtering into `testing/runner.py`.
+- **Intraprocedural Data-Flow, Taint & Runtime Traces (Milestone 4)**:
+  - Added `src/neuroverse/intelligence/dataflow.py` (`analyze_python_dataflow` with versioned reassignment tracking `var#1`/`var#2`, conditional branch context, and `MAX_FLOWS_PER_FUNCTION=250`).
+  - Added `src/neuroverse/intelligence/taint.py` (`analyze_python_taint` with context-sensitive sanitizers where `html.escape` clears `html` only, never `sql`/`shell`/`code`).
+  - Added `src/neuroverse/intelligence/runtime_trace.py` (offline JSONL importer with hard size/event/field limits, path traversal rejection, schema check, and stale-revision flagging).
+  - Exposed `Project.analyze_dataflow()`, `Project.analyze_taint()`, `Project.import_runtime_trace()`, and CLI commands `neuroverse taint` and `neuroverse trace`.
+  - Bumped `ANALYZER_CACHE_VERSION` to `"2.2-dataflow-v1"` and added `docs/DATAFLOW_AND_TAINT.md` and `docs/RUNTIME_TRACE_FORMAT.md`.
 
 ## [2.1.0] - 2026-12-27
 

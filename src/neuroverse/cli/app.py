@@ -667,6 +667,108 @@ def deps(
         )
 
 
+@app.command()
+def taint(
+    path: PathArg = Path("."),
+    json_output: JsonOpt = False,
+) -> None:
+    """Run conservative intraprocedural Python taint analysis (potential flows only)."""
+    from dataclasses import asdict
+
+    from neuroverse.project import Project
+
+    try:
+        findings = Project(path).analyze_taint()
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    if json_output:
+        _emit(
+            json.dumps(
+                {"findings": [asdict(f) for f in findings]},  # type: ignore[call-overload]
+                indent=2,
+            )
+            + "\n"
+        )
+    else:
+        out.print(f"Taint findings (intraprocedural, potential): {len(findings)}")
+        for f in findings:
+            out.print(
+                f"  {f.path}:{f.sink_line} [{f.status}] {f.source_rule} -> {f.sink_rule}"  # type: ignore[attr-defined]
+            )
+
+
+@app.command()
+def trace(
+    trace_file: Annotated[
+        Path, typer.Option("--file", "-f", help="Path to external JSONL runtime trace.")
+    ],
+    expected_rev: Annotated[
+        str | None, typer.Option("--expected-rev", help="Expected repository revision.")
+    ] = None,
+    json_output: JsonOpt = False,
+) -> None:
+    """Validate and inspect an external JSONL runtime trace without executing code."""
+    from dataclasses import asdict
+
+    from neuroverse.intelligence.runtime_trace import import_runtime_trace
+
+    if not trace_file.is_file():
+        raise _fail(f"Trace file not found: {trace_file}")
+    try:
+        report = import_runtime_trace(trace_file, expected_revision=expected_rev)
+    except ValueError as exc:
+        raise _fail(str(exc)) from exc
+
+    if json_output:
+        payload = {
+            "source_path": report.source_path,
+            "events": [e.model_dump(mode="json") for e in report.events],
+            "malformed_lines": report.malformed_lines,
+            "rejected_events": report.rejected_events,
+            "unknown_event_types": list(report.unknown_event_types),
+            "stale": report.stale,
+            "warnings": list(report.warnings),
+            "note": report.note,
+        }
+        _emit(json.dumps(payload, indent=2) + "\n")
+    else:
+        out.print(
+            f"Runtime trace: {len(report.events)} valid events, "
+            f"{report.malformed_lines} malformed, {report.rejected_events} rejected, "
+            f"stale={report.stale}"
+        )
+        _ = asdict(report)
+
+
+@app.command()
+def dataflow(
+    path: PathArg = Path("."),
+    json_output: JsonOpt = False,
+) -> None:
+    """Run intraprocedural Python AST data-flow analysis."""
+    from dataclasses import asdict
+
+    from neuroverse.project import Project
+
+    try:
+        flows = Project(path).analyze_dataflow()
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    if json_output:
+        _emit(
+            json.dumps(
+                {"flows": [asdict(f) for f in flows]},  # type: ignore[call-overload]
+                indent=2,
+            )
+            + "\n"
+        )
+    else:
+        truncated = sum(1 for f in flows if getattr(f, "truncated", False))
+        out.print(f"Data-flow functions: {len(flows)} ({truncated} truncated)")
+
+
 def main() -> None:
     app()
 

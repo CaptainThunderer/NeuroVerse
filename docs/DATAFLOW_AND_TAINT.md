@@ -1,0 +1,21 @@
+# Intraprocedural Data-Flow & Conservative Taint Analysis
+
+**Status:** Unreleased development on `feat/2.2-accuracy-reliability` (Python stdlib `ast` only).
+
+## Scope
+- Tracks **intraprocedural** flows inside each function/method (`param`, `assign`, `reassign` with versioned `var#1`/`var#2`, `call_arg`, `return`, conditional branch context).
+- Bounded at `MAX_FLOWS_PER_FUNCTION = 250` to prevent path/memory explosion.
+- **Taint analysis** reports `potential` or `conditional` flows only — never claims exploitability or full interprocedural semantics.
+
+## Context-Sensitive Sanitizers (All Advisory-Only)
+No sanitizer unconditionally suppresses a finding because static AST analysis cannot verify every downstream context:
+- `html.escape` / `bleach.clean` → **advisory only** (`confidence="low"`); covers HTML text/fragments only, never JS/CSS/URL contexts.
+- `shlex.quote` → **advisory only** (`confidence="low"`); POSIX-shell-only and unsafe for `cmd.exe`/PowerShell.
+- `os.path.basename` → **advisory only** (`confidence="low"`); does not guarantee symlink/reserved-name containment.
+- Generic string methods (`.strip()`, `.lower()`) retain taint at normal confidence.
+
+## Public API & CLI
+- `Project.analyze_dataflow()`
+- `Project.analyze_taint()`
+- `neuroverse dataflow [path] [--json]`
+- `neuroverse taint [path] [--json]`

@@ -280,6 +280,61 @@ class Project:
         routes = [(r.id, r.method, r.normalized_path, r.file, r.line) for r in res.api.routes]
         return list(match_openapi_to_routes(ops, routes))
 
+    def analyze_dataflow(self) -> list[object]:
+        """Run intraprocedural Python AST data-flow analysis across scanned Python files."""
+        from neuroverse.intelligence.dataflow import FunctionDataFlow, analyze_python_dataflow
+        from neuroverse.scanner.paths import read_bytes_safe
+
+        res = self._ensure_scan()
+        out: list[FunctionDataFlow] = []
+        for f in res.files:
+            if f.skipped_reason is not None or f.language != "python":
+                continue
+            try:
+                text = read_bytes_safe(self.root / f.path, self.config.max_file_size_bytes).decode(
+                    "utf-8", errors="replace"
+                )
+            except OSError:
+                continue
+            out.extend(analyze_python_dataflow(f.path, text))
+        return list(out)
+
+    def analyze_taint(self) -> list[object]:
+        """Run conservative intraprocedural Python taint analysis (context-sensitive sanitizers)."""
+        from neuroverse.intelligence.taint import TaintFinding, analyze_python_taint
+        from neuroverse.scanner.paths import read_bytes_safe
+
+        res = self._ensure_scan()
+        out: list[TaintFinding] = []
+        for f in res.files:
+            if f.skipped_reason is not None or f.language != "python":
+                continue
+            try:
+                text = read_bytes_safe(self.root / f.path, self.config.max_file_size_bytes).decode(
+                    "utf-8", errors="replace"
+                )
+            except OSError:
+                continue
+            out.extend(analyze_python_taint(f.path, text))
+        return list(out)
+
+    def import_runtime_trace(
+        self,
+        trace_path: str | os.PathLike[str],
+        *,
+        expected_repository: str | None = None,
+        expected_revision: str | None = None,
+    ) -> object:
+        """Safely import an external JSONL runtime trace without executing repository code."""
+        from neuroverse.intelligence.runtime_trace import import_runtime_trace as _import_trace
+
+        return _import_trace(
+            Path(trace_path),
+            expected_repository=expected_repository,
+            expected_revision=expected_revision,
+            repo_root=self.root,
+        )
+
 
 # Backwards-compatible legacy handles preserving ``graph()`` as a method
 class Neuroverse(Project):
