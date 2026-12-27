@@ -572,9 +572,12 @@ export interface CallResolution {
   caller_path: string;
   line: number;
   callee_expr: string;
-  status: "resolved" | "ambiguous" | "unresolved" | string;
+  status: "resolved" | "ambiguous" | "unresolved" | "unsupported" | string;
   target_id?: string | null;
   candidates: string[];
+  resolution_strategy?: string | null;
+  resolution_chain?: string[];
+  reason?: string | null;
 }
 
 export interface InterprocDataFlowEdge {

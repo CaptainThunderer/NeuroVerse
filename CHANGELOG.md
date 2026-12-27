@@ -43,6 +43,10 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
   - Added `src/neuroverse/intelligence/js_interprocedural.py` reusing `analyzers.tree_sitter_js`, `intelligence.js_dataflow`, and shared `interprocedural.py` models (`language` field added compatibly to `FunctionSummary`, `CallResolution`, `InterprocDataFlowEdge`, and `InterprocTaintFinding`).
   - Supports ES module named, aliased, default, and namespace imports/exports, relative `.js`/`.ts`/`.tsx` resolution, dynamic `import()` reported honestly as `unsupported`, bounded fixed-point propagation (`MAX_JS_FIXED_POINT_ROUNDS = 6`), direct/mutual recursion and cyclic-import termination, call-site isolation, and advisory-only sanitizers.
   - Added `Project.analyze_jsts_interprocedural_dataflow()`, `Project.analyze_jsts_interprocedural_taint()`, extended `GET /api/intelligence/interproc` with JS/TS coverage and distinct `language` fields, updated `DataFlowExplorer.tsx` and `TaintExplorer.tsx` with `[language]` badges on interprocedural items, bumped `ANALYZER_CACHE_VERSION` to `"2.2-jsts-interproc-v1"`, and added `tests/evaluation/test_milestone9_jsts_interproc.py`.
+- **Advanced JS/TS Module Resolution Intelligence (Milestone 10)**:
+  - Added `src/neuroverse/intelligence/js_modules.py` and integrated it into `js_interprocedural.py` for multi-level ES module barrel chains (`export { a as b } from`, `export { default } from`, `export * from`, `export * as ns from`) with strict `ambiguous` star-export conflict detection, cycle tracking, and `MAX_REEXPORT_DEPTH = 12`.
+  - Added conservative offline CommonJS support (`require('./mod')`, destructured & aliased `const { a: b } = require('./mod')`, `exports.*`, `module.exports = { ... }`, `module.exports = fn`, with `module.exports` reassignment superseding prior named exports) and literal dynamic `await import('./mod')` resolution while keeping computed `import(expr)` flagged `unsupported`.
+  - Enforced repository-root containment against `..` traversal, bumped `ANALYZER_CACHE_VERSION` to `"2.2-jsts-modules-v1"`, and added `tests/evaluation/test_milestone10_modules.py`.
 
 ## [2.1.0] - 2026-12-27
 

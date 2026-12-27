@@ -38,6 +38,14 @@ from neuroverse.intelligence.js_dataflow import (
     _match_source,
     _unwrap_await,
 )
+from neuroverse.intelligence.js_modules import (
+    MAX_MODULE_NODES,
+    ModuleExports,
+    ResolvedExport,
+    extract_import_bindings,
+    extract_module_exports,
+    resolve_export,
+)
 
 MAX_JS_FIXED_POINT_ROUNDS = 6
 MAX_JS_SUMMARIES = 1000
@@ -170,35 +178,109 @@ def _extract_imports(
 def _resolve_js_call_target(
     callee_expr: str,
     caller_path: str,
-    imp_map: dict[str, str],
+    bindings: tuple[dict[str, ResolvedExport], dict[str, str]],
     local_funcs: dict[str, dict[str, str]],
-    exports_by_path: dict[str, tuple[dict[str, str], str | None]],
+    exports_by_path: dict[str, ModuleExports],
     all_ids: set[str],
-) -> tuple[str, str | None, tuple[str, ...]]:
-    """Conservatively resolve a JS/TS call expression using lexical scope & ES imports."""
+    call_node: Any = None,
+) -> tuple[str, str | None, tuple[str, ...], bool, str | None, tuple[str, ...], str | None]:
+    """Conservatively resolve a JS/TS call target using lexical scope & module/export graph."""
     if callee_expr == "import":
-        return "unsupported", None, ()
+        if call_node is not None:
+            args = _call_args(call_node)
+            if args and (
+                args[0].type == "string"
+                or (
+                    args[0].type == "template_string"
+                    and not any(c.type == "template_substitution" for c in args[0].children)
+                )
+            ):
+                return "resolved", None, (), False, "literal-dynamic-import", (), None
+        return (
+            "unsupported",
+            None,
+            (),
+            False,
+            "computed-dynamic-import",
+            (),
+            "Dynamic import() specifier is not a static string literal.",
+        )
+    direct_bindings, ns_bindings = bindings
     same_mod = local_funcs.get(caller_path, {})
     if "." not in callee_expr:
         if callee_expr in same_mod:
             tgt = same_mod[callee_expr]
-            return "resolved", tgt, (tgt,)
-        mapped = imp_map.get(callee_expr)
-        if mapped and not mapped.startswith("MOD::") and mapped in all_ids:
-            return "resolved", mapped, (mapped,)
-        return "unresolved", None, ()
+            return "resolved", tgt, (tgt,), False, "same-module", (tgt,), None
+        res = direct_bindings.get(callee_expr)
+        if res is not None:
+            if res.status == "resolved" and res.function_id in all_ids:
+                return (
+                    "resolved",
+                    res.function_id,
+                    res.candidates,
+                    res.truncated,
+                    res.strategy,
+                    res.chain,
+                    res.reason,
+                )
+            if res.status == "ambiguous":
+                return (
+                    "ambiguous",
+                    None,
+                    res.candidates,
+                    res.truncated,
+                    res.strategy,
+                    res.chain,
+                    res.reason,
+                )
+            return (
+                "unresolved",
+                None,
+                res.candidates,
+                res.truncated,
+                res.strategy,
+                res.chain,
+                res.reason,
+            )
+        return "unresolved", None, (), False, None, (), None
 
     head, tail = callee_expr.split(".", 1)
-    mapped_mod = imp_map.get(head)
-    if mapped_mod and mapped_mod.startswith("MOD::"):
-        mod_path = mapped_mod[5:]
-        named_exp, _default_exp = exports_by_path.get(mod_path, ({}, None))
-        local_name = named_exp.get(tail)
-        if local_name:
-            cand = local_funcs.get(mod_path, {}).get(local_name)
-            if cand and cand in all_ids:
-                return "resolved", cand, (cand,)
-    return "unresolved", None, ()
+    mod_path = ns_bindings.get(head)
+    if mod_path is not None:
+        exp = exports_by_path.get(mod_path)
+        if exp is not None and tail in exp.namespace_reexports:
+            return "unresolved", None, (), False, "nested-namespace", (), None
+        res = resolve_export(mod_path, tail, exports_by_path, local_funcs)
+        if res.status == "resolved" and res.function_id in all_ids:
+            return (
+                "resolved",
+                res.function_id,
+                res.candidates,
+                res.truncated,
+                res.strategy,
+                res.chain,
+                res.reason,
+            )
+        if res.status == "ambiguous":
+            return (
+                "ambiguous",
+                None,
+                res.candidates,
+                res.truncated,
+                res.strategy,
+                res.chain,
+                res.reason,
+            )
+        return (
+            "unresolved",
+            None,
+            res.candidates,
+            res.truncated,
+            res.strategy,
+            res.chain,
+            res.reason,
+        )
+    return "unresolved", None, (), False, None, (), None
 
 
 def _iter_calls(node: Any) -> list[Any]:
@@ -231,9 +313,9 @@ def _summarize_js_fn(
     fn_node: Any,
     fid: str,
     params: tuple[str, ...],
-    imp_map: dict[str, str],
+    imp_map: tuple[dict[str, ResolvedExport], dict[str, str]],
     local_funcs: dict[str, dict[str, str]],
-    exports_by_path: dict[str, tuple[dict[str, str], str | None]],
+    exports_by_path: dict[str, ModuleExports],
     all_ids: set[str],
     summaries: dict[str, FunctionSummary],
     is_recursive: bool,
@@ -272,8 +354,8 @@ def _summarize_js_fn(
         if unwrapped is not None and unwrapped.type == "call_expression":
             _record_sink(unwrapped, unwrapped.start_point[0] + 1)
             ce = _call_expr_text(unwrapped)
-            _st, tgt, _c = _resolve_js_call_target(
-                ce, rel, imp_map, local_funcs, exports_by_path, all_ids
+            _st, tgt, _c, _tr, _strat, _chain, _rsn = _resolve_js_call_target(
+                ce, rel, imp_map, local_funcs, exports_by_path, all_ids, unwrapped
             )
             if tgt is not None:
                 cs = summaries[tgt]
@@ -360,10 +442,12 @@ def analyze_jsts_interprocedural(files_by_path: dict[str, str]) -> Interprocedur
     parsed_roots: dict[str, tuple[str, Any]] = {}
     fn_nodes: dict[str, tuple[str, str, str, Any]] = {}
     local_funcs: dict[str, dict[str, str]] = {}
-    exports_by_path: dict[str, tuple[dict[str, str], str | None]] = {}
     truncated = False
 
     for rel in sorted(files_by_path):
+        if len(parsed_roots) >= MAX_MODULE_NODES:
+            truncated = True
+            break
         lang_key = _language_key(rel)
         if lang_key is None:
             continue
@@ -373,7 +457,6 @@ def analyze_jsts_interprocedural(files_by_path: dict[str, str]) -> Interprocedur
         tree = parser.parse(files_by_path[rel].encode("utf-8", errors="replace"))
         root = tree.root_node
         parsed_roots[rel] = (lang_key, root)
-        exports_by_path[rel] = _extract_exports(root)
         local_funcs[rel] = {}
         for scope, fn_n in _iter_functions(root):
             if len(fn_nodes) >= MAX_JS_SUMMARIES:
@@ -385,8 +468,12 @@ def analyze_jsts_interprocedural(files_by_path: dict[str, str]) -> Interprocedur
 
     known_paths = set(parsed_roots)
     all_ids = set(fn_nodes)
+    exports_by_path: dict[str, ModuleExports] = {
+        rel: extract_module_exports(root, rel, known_paths)
+        for rel, (_lk, root) in parsed_roots.items()
+    }
     import_maps = {
-        rel: _extract_imports(root, rel, known_paths, exports_by_path, local_funcs)
+        rel: extract_import_bindings(root, rel, known_paths, exports_by_path, local_funcs)
         for rel, (_lk, root) in parsed_roots.items()
     }
 
@@ -402,9 +489,10 @@ def analyze_jsts_interprocedural(files_by_path: dict[str, str]) -> Interprocedur
                 truncated = True
                 break
             ce = _call_expr_text(call_n)
-            status, tgt, cands = _resolve_js_call_target(
-                ce, rel, import_maps[rel], local_funcs, exports_by_path, all_ids
+            status, tgt, cands, res_trunc, strat, chain, rsn = _resolve_js_call_target(
+                ce, rel, import_maps[rel], local_funcs, exports_by_path, all_ids, call_n
             )
+            truncated = truncated or res_trunc
             call_resolutions.append(
                 CallResolution(
                     caller_id=fid,
@@ -415,6 +503,9 @@ def analyze_jsts_interprocedural(files_by_path: dict[str, str]) -> Interprocedur
                     target_id=tgt,
                     candidates=cands,
                     language=lang_key,
+                    resolution_strategy=strat,
+                    resolution_chain=chain,
+                    reason=rsn,
                 )
             )
             if tgt is not None:
@@ -483,15 +574,16 @@ def analyze_jsts_interprocedural(files_by_path: dict[str, str]) -> Interprocedur
             _fid: str = fid,
             _rel: str = rel,
             _lang: str = lang_key,
-            _imp: dict[str, str] = imp_map,
+            _imp: tuple[dict[str, ResolvedExport], dict[str, str]] = imp_map,
             _vs: dict[str, set[str]] = var_sources,
             _vsan: dict[str, set[str]] = var_san,
         ) -> None:
             nonlocal truncated
             ce = _call_expr_text(call_n)
-            _st, tgt, _c = _resolve_js_call_target(
-                ce, _rel, _imp, local_funcs, exports_by_path, all_ids
+            _st, tgt, _c, res_trunc, _strat, _chain, _rsn = _resolve_js_call_target(
+                ce, _rel, _imp, local_funcs, exports_by_path, all_ids, call_n
             )
+            truncated = truncated or res_trunc
             cargs = _call_args(call_n)
             if tgt is None:
                 if assigned_to is not None:

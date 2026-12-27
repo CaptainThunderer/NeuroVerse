@@ -225,4 +225,4 @@ def test_project_api_and_interproc_endpoint_mixed_languages(tmp_path: Path) -> N
 
 
 def test_cache_version_bumped_for_m9() -> None:
-    assert ANALYZER_CACHE_VERSION == "2.2-jsts-interproc-v1"
+    assert ANALYZER_CACHE_VERSION == "2.2-jsts-modules-v1"

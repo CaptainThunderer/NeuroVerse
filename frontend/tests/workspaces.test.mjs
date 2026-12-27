@@ -65,3 +65,12 @@ test("API client exposes all Milestone 6 & 7 endpoints", () => {
     assert.ok(client.includes(ep), `Missing API endpoint ${ep}`);
   }
 });
+
+test("DataFlowExplorer exposes M10 resolution chains, strategy, ambiguity, and reasons", () => {
+  const df = fs.readFileSync(path.join(root, "src/components/DataFlowExplorer.tsx"), "utf8");
+  assert.match(df, /Resolution Chains/);
+  assert.match(df, /resolution_chain/);
+  assert.match(df, /resolution_strategy/);
+  assert.match(df, /Candidates:/);
+  assert.match(df, /c\.reason/);
+});

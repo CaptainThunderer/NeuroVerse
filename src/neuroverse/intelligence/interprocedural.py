@@ -48,6 +48,9 @@ class CallResolution:
     target_id: str | None = None
     candidates: tuple[str, ...] = ()
     language: str = "python"
+    resolution_strategy: str | None = None
+    resolution_chain: tuple[str, ...] = ()
+    reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

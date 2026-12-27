@@ -343,6 +343,63 @@ export const DataFlowExplorer: React.FC<DataFlowExplorerProps> = ({
               </div>
             )}
           </div>
+
+          {interproc &&
+            interproc.call_resolutions.some(
+              (c) =>
+                (c.resolution_chain && c.resolution_chain.length > 1) ||
+                c.status === "ambiguous" ||
+                c.status === "unsupported"
+            ) && (
+              <div className="space-y-1 pt-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+                  Resolution Chains &amp; Ambiguity
+                </div>
+                {interproc.call_resolutions
+                  .filter(
+                    (c) =>
+                      (c.resolution_chain && c.resolution_chain.length > 1) ||
+                      c.status === "ambiguous" ||
+                      c.status === "unsupported"
+                  )
+                  .slice(0, 40)
+                  .map((c, idx) => (
+                    <div
+                      key={`${c.caller_id}-${c.callee_expr}-${c.line}-${idx}`}
+                      className="p-2 rounded-lg bg-slate-900/75 border border-slate-800 space-y-0.5 text-[9.5px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-slate-200 truncate">
+                          [{c.language ?? "python"}] {c.callee_expr}
+                        </span>
+                        <span
+                          className={`px-1 rounded border shrink-0 ${
+                            c.status === "ambiguous"
+                              ? "bg-amber-500/15 border-amber-400/40 text-amber-200"
+                              : c.status === "unsupported"
+                                ? "bg-rose-500/15 border-rose-400/40 text-rose-200"
+                                : "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                          }`}
+                        >
+                          {c.status}
+                          {c.resolution_strategy ? ` · ${c.resolution_strategy}` : ""}
+                        </span>
+                      </div>
+                      {c.resolution_chain && c.resolution_chain.length > 1 && (
+                        <div className="font-mono text-slate-400 truncate">
+                          {c.resolution_chain.join(" → ")}
+                        </div>
+                      )}
+                      {c.status === "ambiguous" && c.candidates.length > 0 && (
+                        <div className="text-amber-300/90 truncate">
+                          Candidates: {c.candidates.join(", ")}
+                        </div>
+                      )}
+                      {c.reason && <div className="text-slate-400 truncate">{c.reason}</div>}
+                    </div>
+                  ))}
+              </div>
+            )}
         </div>
       ) : (
         <div className="space-y-2">
