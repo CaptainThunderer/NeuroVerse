@@ -17,5 +17,11 @@ No sanitizer unconditionally suppresses a finding because static AST analysis ca
 ## Public API & CLI
 - `Project.analyze_dataflow()`
 - `Project.analyze_taint()`
+- `Project.analyze_interprocedural_dataflow()`
+- `Project.analyze_interprocedural_taint()`
 - `neuroverse dataflow [path] [--json]`
 - `neuroverse taint [path] [--json]`
+- `neuroverse interproc [path] [--json]`
+
+## Interprocedural Analysis (Milestone 5)
+`src/neuroverse/intelligence/interprocedural.py` builds reusable `FunctionSummary` records keyed by stable `f"{path}:{scope}"` identities, resolves local and explicitly imported Python functions (leaving external/dynamic calls `unresolved`), supports positional and exact keyword argument bindings, detects direct & mutual recursion, and propagates parameter/return taint with bounded fixed-point iteration (`MAX_FIXED_POINT_ROUNDS = 6`, exposing `fixed_point_converged`). Summaries are computed on demand and are **not yet persisted** in SQLite (`ANALYZER_CACHE_VERSION = "2.2-interproc-v1"` handles cache compatibility invalidation only).

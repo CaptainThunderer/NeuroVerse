@@ -21,6 +21,10 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
   - Added `src/neuroverse/intelligence/runtime_trace.py` (offline JSONL importer with hard size/event/field limits, path traversal rejection, schema check, and stale-revision flagging).
   - Exposed `Project.analyze_dataflow()`, `Project.analyze_taint()`, `Project.import_runtime_trace()`, and CLI commands `neuroverse taint` and `neuroverse trace`.
   - Bumped `ANALYZER_CACHE_VERSION` to `"2.2-dataflow-v1"` and added `docs/DATAFLOW_AND_TAINT.md` and `docs/RUNTIME_TRACE_FORMAT.md`.
+- **Interprocedural Data-Flow & Taint Intelligence (Milestone 5)**:
+  - Added `src/neuroverse/intelligence/interprocedural.py` (`FunctionSummary`, stable `path:scope` IDs, explicit import/alias call resolution, direct/mutual recursion detection, bounded fixed-point propagation).
+  - Exposed `Project.analyze_interprocedural_dataflow()`, `Project.analyze_interprocedural_taint()`, and CLI `neuroverse interproc [path] [--json]`.
+  - Bumped `ANALYZER_CACHE_VERSION` to `"2.2-interproc-v1"`.
 
 ## [2.1.0] - 2026-12-27
 

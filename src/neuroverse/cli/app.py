@@ -769,6 +769,32 @@ def dataflow(
         out.print(f"Data-flow functions: {len(flows)} ({truncated} truncated)")
 
 
+@app.command()
+def interproc(
+    path: PathArg = Path("."),
+    json_output: JsonOpt = False,
+) -> None:
+    """Run conservative interprocedural Python data-flow and taint analysis."""
+    from dataclasses import asdict
+
+    from neuroverse.project import Project
+
+    try:
+        report = Project(path).analyze_interprocedural_dataflow()
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    if json_output:
+        _emit(json.dumps(asdict(report), indent=2) + "\n")  # type: ignore[call-overload]
+    else:
+        out.print(
+            f"Interprocedural: {len(report.summaries)} functions, "  # type: ignore[attr-defined]
+            f"{len(report.dataflow_edges)} edges, "  # type: ignore[attr-defined]
+            f"{len(report.taint_findings)} taint findings, "  # type: ignore[attr-defined]
+            f"{len(report.recursive_functions)} recursive"  # type: ignore[attr-defined]
+        )
+
+
 def main() -> None:
     app()
 

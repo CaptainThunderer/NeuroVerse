@@ -335,6 +335,34 @@ class Project:
             repo_root=self.root,
         )
 
+    def _python_sources(self) -> dict[str, str]:
+        from neuroverse.scanner.paths import read_bytes_safe
+
+        res = self._ensure_scan()
+        files: dict[str, str] = {}
+        for f in res.files:
+            if f.skipped_reason is not None or f.language != "python":
+                continue
+            try:
+                files[f.path] = read_bytes_safe(
+                    self.root / f.path, self.config.max_file_size_bytes
+                ).decode("utf-8", errors="replace")
+            except OSError:
+                continue
+        return files
+
+    def analyze_interprocedural_dataflow(self) -> object:
+        """Run conservative cross-function Python data-flow analysis."""
+        from neuroverse.intelligence.interprocedural import analyze_interprocedural
+
+        return analyze_interprocedural(self._python_sources())
+
+    def analyze_interprocedural_taint(self) -> list[object]:
+        """Return conservative cross-function Python taint findings."""
+        from neuroverse.intelligence.interprocedural import analyze_interprocedural
+
+        return list(analyze_interprocedural(self._python_sources()).taint_findings)
+
 
 # Backwards-compatible legacy handles preserving ``graph()`` as a method
 class Neuroverse(Project):
