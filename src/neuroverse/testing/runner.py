@@ -22,6 +22,11 @@ from neuroverse.models.testing import (
     TestRunResult,
 )
 from neuroverse.redaction import redact_secrets
+from neuroverse.testing.isolation import (
+    IsolationProvider,
+    ensure_enforced_isolation,
+    filter_sensitive_env,
+)
 
 
 def _classify_failure(message: str | None) -> FailureCategory:
@@ -123,18 +128,26 @@ def run_tests(
     framework: TestFramework = TestFramework.PYTEST,
     target: str | None = None,
     timeout_seconds: int = 120,
+    require_isolation: bool = True,
+    isolation_provider: IsolationProvider | None = None,
 ) -> TestRunResult:
-    """Execute tests in a controlled subprocess. Requires ``authorized=True``."""
+    """Execute tests in a controlled subprocess. Requires ``authorized=True``.
+
+    When ``require_isolation=True``, fails closed with :class:`IsolationUnavailableError`
+    if no provider enforces both network and filesystem isolation boundaries.
+    """
     if not authorized:
         raise AuthorizationError(
             "Test execution requires explicit user authorization (authorized=True)."
         )
+    if require_isolation:
+        ensure_enforced_isolation(isolation_provider)
 
     run_id = uuid.uuid4().hex[:12]
     started_at = datetime.now(UTC)
     t0 = time.perf_counter()
 
-    env = os.environ.copy()
+    env = filter_sensitive_env(dict(os.environ))
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     if framework in (TestFramework.PYTEST, TestFramework.UNITTEST):

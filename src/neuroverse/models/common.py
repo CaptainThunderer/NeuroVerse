@@ -41,6 +41,24 @@ class EvidenceKind(StrEnum):
     MANIFEST = "manifest"
     PATTERN = "pattern"  # lexical pattern match (not a full parse)
     TEST_EXECUTION = "test_execution"
+    COVERAGE = "coverage"
+    API_SPEC = "api_spec"
+
+
+class Provenance(StrEnum):
+    """Whether an observation came from static analysis or runtime evidence."""
+
+    STATIC = "static"
+    RUNTIME = "runtime"
+
+
+class AnalysisCompleteness(StrEnum):
+    """Whether analysis of a scope/query was complete or constrained."""
+
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    BOUNDED = "bounded"
+    UNSUPPORTED = "unsupported"
 
 
 _CONFIDENCE_RANK = {Confidence.LOW: 0, Confidence.MEDIUM: 1, Confidence.HIGH: 2}
@@ -58,5 +76,17 @@ class Evidence(NeuroModel):
     kind: EvidenceKind
     path: str | None = Field(default=None, description="Repository-relative POSIX path.")
     line: int | None = Field(default=None, ge=1)
+    column: int | None = Field(default=None, ge=0)
     detail: str = Field(description="Human-readable description of what was observed.")
     confidence: Confidence = Confidence.HIGH
+    extraction_method: str | None = Field(
+        default=None, description="Parser/extraction strategy (e.g. ast, tree-sitter, structural)."
+    )
+    adapter_version: str | None = None
+    provenance: Provenance = Provenance.STATIC
+    conditional_context: str | None = Field(
+        default=None, description="Guard or platform condition when applicable."
+    )
+    limitation: str | None = Field(
+        default=None, description="Known analysis boundary affecting this observation."
+    )

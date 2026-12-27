@@ -17,9 +17,11 @@ from neuroverse.analyzers.polyglot import (
     ParsedUnit,
     _extract_calls,
     _line_number,
+    extract_scoped_calls,
     strip_comments_and_strings,
     strip_comments_only,
 )
+from neuroverse.analyzers.stdlib import is_stdlib_import
 from neuroverse.models.code import (
     ImportInfo,
     ImportKind,
@@ -29,6 +31,25 @@ from neuroverse.models.code import (
 )
 from neuroverse.models.common import Confidence
 from neuroverse.models.files import FileInfo
+
+_RUBY_OPEN_KW = re.compile(r"\b(?:def|class|module|if|unless|case|while|until|for|begin|do)\b")
+_RUBY_END_KW = re.compile(r"\bend\b")
+
+
+def _extract_ruby_scoped_calls(clean_text: str, def_end: int) -> list[str]:
+    """Extract calls inside a Ruby ``def ... end`` block without crossing into sibling methods."""
+    rest = clean_text[def_end:]
+    depth = 1
+    body_lines: list[str] = []
+    for line in rest.splitlines()[1:]:
+        opens = len(_RUBY_OPEN_KW.findall(line))
+        closes = len(_RUBY_END_KW.findall(line))
+        depth += opens - closes
+        if depth <= 0:
+            return _extract_calls("\n".join(body_lines))
+        body_lines.append(line)
+    # Unclosed def (malformed source): withhold calls rather than leaking the file.
+    return []
 
 
 def strip_sql_comments_and_strings(text: str) -> str:
@@ -126,6 +147,15 @@ def _resolve_generic_import(
             confidence=Confidence.MEDIUM,
         )
     top = raw_target.split(sep, 1)[0]
+    if is_stdlib_import(unit.language, raw_target):
+        return ImportInfo(
+            kind=ImportKind.FROM,
+            module=raw_target,
+            line=line,
+            resolution=ImportResolution.STDLIB,
+            top_level=top,
+            confidence=Confidence.HIGH,
+        )
     return ImportInfo(
         kind=ImportKind.FROM,
         module=raw_target,
@@ -176,7 +206,6 @@ class GoAdapter:
                     line=_line_number(clean, m.start()),
                 )
             )
-        calls = _extract_calls(clean)
         entry_reason: str | None = None
         for m in self._FUNC.finditer(clean):
             recv, fn_name, raw_params = m.group(1), m.group(2), m.group(3)
@@ -190,7 +219,7 @@ class GoAdapter:
                     parent=recv,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end()),
                 )
             )
         return ParsedUnit(
@@ -271,7 +300,6 @@ class RustAdapter:
                 )
                 symbols.append(sym)
                 type_index[target_type] = sym
-        calls = _extract_calls(clean)
         entry_reason: str | None = None
         for m in self._FN.finditer(clean):
             fn_name = m.group(1)
@@ -286,7 +314,7 @@ class RustAdapter:
                     kind=SymbolKind.FUNCTION,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end()),
                 )
             )
         return ParsedUnit(
@@ -356,7 +384,6 @@ class CSharpAdapter:
                     bases=bases,
                 )
             )
-        calls = _extract_calls(clean)
         entry_reason: str | None = None
         for m in self._METH.finditer(clean):
             m_name = m.group(1)
@@ -372,7 +399,7 @@ class CSharpAdapter:
                     parent=current_class,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end(), allow_expr_body=True),
                 )
             )
         return ParsedUnit(
@@ -431,7 +458,6 @@ class RubyAdapter:
                     bases=bases,
                 )
             )
-        calls = _extract_calls(clean)
         for m in self._DEF.finditer(clean):
             raw_params = m.group(2) or ""
             params = [p.strip().split("=")[0].strip() for p in raw_params.split(",") if p.strip()]
@@ -442,7 +468,7 @@ class RubyAdapter:
                     parent=current_class,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=_extract_ruby_scoped_calls(clean, m.end()),
                 )
             )
         return ParsedUnit(
@@ -513,7 +539,6 @@ class KotlinAdapter:
                     bases=bases,
                 )
             )
-        calls = _extract_calls(clean)
         entry_reason: str | None = None
         for m in self._FUN.finditer(clean):
             fn_name = m.group(1)
@@ -529,7 +554,7 @@ class KotlinAdapter:
                     parent=current_class,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end(), allow_expr_body=True),
                 )
             )
         return ParsedUnit(
@@ -591,7 +616,6 @@ class SwiftAdapter:
                     bases=bases,
                 )
             )
-        calls = _extract_calls(clean)
         for m in self._FUNC.finditer(clean):
             params = [
                 p.strip().split(":", 1)[0].strip() for p in m.group(2).split(",") if p.strip()
@@ -603,7 +627,7 @@ class SwiftAdapter:
                     parent=current_class,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end()),
                 )
             )
         return ParsedUnit(
@@ -669,7 +693,6 @@ class ScalaAdapter:
                     bases=bases,
                 )
             )
-        calls = _extract_calls(clean)
         entry_reason: str | None = None
         for m in self._DEF.finditer(clean):
             fn_name = m.group(1)
@@ -685,7 +708,7 @@ class ScalaAdapter:
                     parent=current_class,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end(), allow_expr_body=True),
                 )
             )
         return ParsedUnit(

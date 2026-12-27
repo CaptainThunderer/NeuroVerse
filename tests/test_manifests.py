@@ -139,9 +139,9 @@ def test_invalid_manifests_become_warnings_not_crashes(tmp_path):
 
 
 def test_unsupported_manifests_are_reported(tmp_path):
-    make_repo(tmp_path, {"Cargo.toml": "[package]\nname='x'\n", "setup.py": ""})
+    make_repo(tmp_path, {"build.gradle": "plugins { id 'java' }\n", "setup.py": ""})
     codes = {(w.code, w.path) for w in scan(tmp_path).warnings}
-    assert ("unsupported-manifest", "Cargo.toml") in codes
+    assert ("unsupported-manifest", "build.gradle") in codes
     assert ("unsupported-manifest", "setup.py") in codes
 
 

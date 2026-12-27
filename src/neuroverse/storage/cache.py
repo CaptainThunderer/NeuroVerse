@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import logging
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from neuroverse._version import SCHEMA_VERSION
+from neuroverse._version import SCHEMA_VERSION, __version__
 from neuroverse.models.code import ModuleInfo
 
 logger = logging.getLogger(__name__)
 
-CACHE_FORMAT_VERSION = f"{SCHEMA_VERSION}:cache-v2"
+# Bump whenever analyzer semantics change during development without a package version bump.
+ANALYZER_CACHE_VERSION = "2.2-scoped-calls-v1"
+CACHE_FORMAT_VERSION = f"{SCHEMA_VERSION}:nv-{__version__}:an-{ANALYZER_CACHE_VERSION}"
+
+
+def compute_config_fingerprint(config_data: dict[str, object]) -> str:
+    """Return a deterministic SHA-256 fingerprint for cache-relevant scan configuration."""
+    canonical = json.dumps(config_data, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()[:16]
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +76,10 @@ class ScanCache:
                 module_json TEXT NOT NULL,
                 PRIMARY KEY (repo_root, rel_path)
             );
+            CREATE TABLE IF NOT EXISTS repo_config (
+                repo_root TEXT PRIMARY KEY,
+                config_fingerprint TEXT NOT NULL
+            );
             """
         )
 
@@ -99,6 +113,32 @@ class ScanCache:
                 "INSERT OR REPLACE INTO cache_meta (key, value) VALUES ('format_version', ?)",
                 (CACHE_FORMAT_VERSION,),
             )
+
+    def ensure_repo_config(self, repo_root: str, config_fingerprint: str) -> bool:
+        """Invalidate ``repo_root`` cache entries if its config fingerprint changed.
+
+        Returns ``True`` if cached entries were invalidated, ``False`` if reused.
+        """
+        try:
+            with contextlib.closing(self._connect()) as conn, conn:
+                row = conn.execute(
+                    "SELECT config_fingerprint FROM repo_config WHERE repo_root = ?",
+                    (repo_root,),
+                ).fetchone()
+                if row is not None and str(row["config_fingerprint"]) == config_fingerprint:
+                    return False
+                conn.execute("DELETE FROM file_fingerprints WHERE repo_root = ?", (repo_root,))
+                conn.execute("DELETE FROM module_cache WHERE repo_root = ?", (repo_root,))
+                conn.execute(
+                    "INSERT OR REPLACE INTO repo_config (repo_root, config_fingerprint) "
+                    "VALUES (?, ?)",
+                    (repo_root, config_fingerprint),
+                )
+                return row is not None
+        except sqlite3.DatabaseError as exc:
+            logger.warning("Failed checking repo config cache %s (%s).", self.db_path, exc)
+            self._recover_corrupted_db()
+            return True
 
     def load_fingerprints(self, repo_root: str) -> dict[str, CachedFileEntry]:
         """Load cached file fingerprints for ``repo_root``; returns empty dict on DB error."""

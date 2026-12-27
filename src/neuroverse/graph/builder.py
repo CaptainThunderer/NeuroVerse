@@ -12,7 +12,14 @@ from pathlib import PurePosixPath
 
 from neuroverse.errors import GraphIntegrityError
 from neuroverse.models.code import ImportInfo, ImportResolution, ModuleInfo, SymbolKind
-from neuroverse.models.common import Confidence, Evidence, EvidenceKind, HealthStatus, strongest
+from neuroverse.models.common import (
+    Confidence,
+    Evidence,
+    EvidenceKind,
+    HealthStatus,
+    Provenance,
+    strongest,
+)
 from neuroverse.models.dependencies import DependencyDecl, DependencyEcosystem
 from neuroverse.models.files import FileInfo
 from neuroverse.models.findings import Finding, Severity
@@ -90,6 +97,7 @@ def build_graph(
     frameworks: Sequence[FrameworkDetection],
     api: ApiIntelligence | None = None,
     findings: Sequence[Finding] = (),
+    locked_packages: Sequence[tuple[str, str, str, str, str, int | None]] = (),
 ) -> ArchitectureGraph:
     nodes: dict[str, GraphNode] = {}
     edges: dict[str, GraphEdge] = {}
@@ -206,6 +214,54 @@ def build_graph(
                 )
             )
 
+    # --- locked dependencies (lockfile -> dependency, distinct from DECLARES) ---------
+    seen_lock_edges: set[tuple[str, str]] = set()
+    for eco_val, pkg_name, pkg_ver, lock_path, pkg_scope, lock_line in locked_packages:
+        norm = normalize_python_name(pkg_name) if eco_val == "python" else pkg_name.lower()
+        dep_id = f"dep:{eco_val}:{norm}"
+        is_direct = (eco_val, norm) in declared
+        add_node(
+            GraphNode(
+                id=dep_id,
+                kind=NodeKind.DEPENDENCY,
+                label=pkg_name,
+                attributes={
+                    "ecosystem": eco_val,
+                    "declared": is_direct,
+                    "locked": True,
+                    "locked_version": pkg_ver,
+                    "relationship": "direct" if is_direct else "transitive",
+                },
+            )
+        )
+        lock_file_id = f"file:{lock_path}"
+        pair = (lock_file_id, dep_id)
+        if lock_file_id in nodes and pair not in seen_lock_edges:
+            seen_lock_edges.add(pair)
+            add_edge(
+                _edge(
+                    EdgeKind.LOCKS,
+                    lock_file_id,
+                    dep_id,
+                    [
+                        Evidence(
+                            analyzer="lockfiles",
+                            kind=EvidenceKind.MANIFEST,
+                            path=lock_path,
+                            line=lock_line,
+                            detail=(
+                                f"Locked {pkg_scope} version '{pkg_ver}' "
+                                f"({'direct' if is_direct else 'transitive'})."
+                            ),
+                            confidence=Confidence.HIGH,
+                            extraction_method="lockfile",
+                            provenance=Provenance.STATIC,
+                        )
+                    ],
+                    resolution_status=ResolutionStatus.CONFIRMED,
+                )
+            )
+
     # --- imports -----------------------------------------------------------------------
     def package_node(imp: ImportInfo) -> tuple[str, Confidence] | None:
         top = imp.top_level
@@ -244,13 +300,22 @@ def build_graph(
             else DependencyEcosystem.NPM.value
         )
         for imp in module.imports:
+            is_py = module.language == "python"
+            is_js = module.language in ("javascript", "typescript")
+            imp_analyzer = (
+                "python-imports" if is_py else ("js-ts-ast" if is_js else "polyglot-structural")
+            )
+            imp_kind = EvidenceKind.AST if (is_py or is_js) else EvidenceKind.PATTERN
+            imp_method = "ast" if is_py else ("tree-sitter" if is_js else "structural")
             evidence = Evidence(
-                analyzer="python-imports" if module.language == "python" else "js-ts-ast",
-                kind=EvidenceKind.AST,
+                analyzer=imp_analyzer,
+                kind=imp_kind,
                 path=module.path,
                 line=imp.line,
                 detail=f"`{imp.statement()}` resolved as {imp.resolution.value}.",
                 confidence=imp.confidence,
+                extraction_method=imp_method,
+                provenance=Provenance.STATIC,
             )
             if imp.resolution is ImportResolution.INTERNAL and imp.target_path:
                 target_mod = module_by_path.get(imp.target_path)

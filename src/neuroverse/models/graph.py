@@ -44,6 +44,7 @@ class EdgeKind(StrEnum):
     USES = "uses"  # repository -> framework or module -> symbol
     DEPENDS_ON = "depends_on"  # module/package -> dependency
     DECLARES = "declares"  # manifest file -> dependency
+    LOCKS = "locks"  # lockfile -> resolved dependency version
     DEFINES_ROUTE = "defines_route"  # module -> route
     CALLS_API = "calls_api"  # frontend file / api_call -> route
     IMPLEMENTS = "implements"  # class -> interface/protocol
@@ -52,8 +53,11 @@ class EdgeKind(StrEnum):
 
 class ResolutionStatus(StrEnum):
     CONFIRMED = "confirmed"
+    RESOLVED_STRUCTURAL = "resolved_structural"
     HEURISTIC = "heuristic"
+    RUNTIME_OBSERVED = "runtime_observed"
     UNRESOLVED = "unresolved"
+    UNSUPPORTED = "unsupported"
 
 
 class GraphNode(NeuroModel):

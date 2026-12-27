@@ -50,8 +50,13 @@ def test_m3_test_discovery_auth_execution_and_regression(tmp_path: Path) -> None
     with pytest.raises(AuthorizationError):
         proj.run_tests(authorized=False)
 
-    # Run authorized baseline
-    run1 = proj.run_tests(authorized=True, framework=TestFramework.PYTEST, save_as_baseline=True)
+    # Run authorized baseline (explicitly opting out of sandbox isolation for local test fixture)
+    run1 = proj.run_tests(
+        authorized=True,
+        framework=TestFramework.PYTEST,
+        save_as_baseline=True,
+        require_isolation=False,
+    )
     assert run1.total == 1
     assert run1.passed == 1
     assert run1.failed == 0
@@ -61,7 +66,7 @@ def test_m3_test_discovery_auth_execution_and_regression(tmp_path: Path) -> None
         "from pkg import add\n\ndef test_ok():\n    assert add(1, 2) == 99\n",
         encoding="utf-8",
     )
-    run2 = proj.run_tests(authorized=True, framework=TestFramework.PYTEST)
+    run2 = proj.run_tests(authorized=True, framework=TestFramework.PYTEST, require_isolation=False)
     assert run2.failed == 1
 
     store = HistoryStore(tmp_path / ".neuroverse" / "history.db")
@@ -132,12 +137,15 @@ def test_m7_fastapi_server_auth_scan_impact_tests_history_ws(tmp_path: Path) -> 
     assert r_impact.status_code == 200
 
     # Unauthorized test run must be 403
-    assert client.post("/api/tests/run", json={"authorized": False}, headers=headers).status_code == 403
+    assert (
+        client.post("/api/tests/run", json={"authorized": False}, headers=headers).status_code
+        == 403
+    )
 
-    # Authorized test run succeeds
+    # Authorized test run fails closed (503) when no enforced isolation provider is available
     r_test = client.post("/api/tests/run", json={"authorized": True}, headers=headers)
-    assert r_test.status_code == 200
-    assert r_test.json()["run"]["passed"] == 1
+    assert r_test.status_code == 503
+    assert "isolation" in r_test.json()["detail"].lower()
 
     r_hist = client.get("/api/history", headers=headers)
     assert r_hist.status_code == 200

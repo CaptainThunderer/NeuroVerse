@@ -5,6 +5,17 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [Unreleased]
 
+### Added (2.2.0 Development on `feat/2.2-accuracy-reliability`)
+- **Function-Scoped Structural Call Extraction**: Replaced shared file-level call candidate lists across all 11 call-extracting structural adapters with balanced brace-body (`extract_brace_body`) and Ruby `def ... end` scoping.
+- **Unified Evidence & Provenance Model**: Additive Schema `1.1`-compatible `Provenance`, `AnalysisCompleteness`, `Evidence` fields, and `ResolutionStatus` values (`resolved_structural`, `runtime_observed`, `unsupported`); `GraphBuilder` now labels structural import edges honestly as `polyglot-structural` / `PATTERN` / `structural`.
+- **Offline Multi-Language Manifests, Stdlib Tables & Lockfiles**: Integrated `go.mod`, `Cargo.toml`, `pom.xml`, `composer.json`, `Gemfile`, `*.csproj`, and `Package.swift` into `ManifestAnalyzer` and `GraphBuilder`; added stdlib root tables for Go, Rust, C#, Ruby, Kotlin, Swift, Scala, and Node.js built-ins; added 12 offline lockfile parsers (`go.sum`, `Cargo.lock`, `composer.lock`, `Gemfile.lock`, `packages.lock.json`, `Package.resolved`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`) and `reconcile_manifest_and_lockfiles()`.
+- **Interface-Aware Diff Impact, Coverage Import & API Spec Matching**: Added `Project.diff_impact()`, `Project.import_coverage()` (`coverage.py` JSON & LCOV), `Project.api_specs()` (OpenAPI JSON, GraphQL SDL, `.proto`), `Project.match_api_specs()`, `Project.lockfiles()`, `Project.dependencies_reconciled()`, and CLI commands `deps`, `diff-impact`, `coverage`, and `api-specs`.
+- **Evaluation Suite & Docs**: Added `tests/evaluation/` ground-truth tests plus `docs/ACCURACY_AUDIT.md`, `docs/ACCURACY_MODEL.md`, and `docs/IMPACT_ANALYSIS.md`.
+- **Reliability, Snapshot & Execution Safety (Milestone 3)**:
+  - Hardened `ScanCache` (`src/neuroverse/storage/cache.py`) to include `__version__` in `CACHE_FORMAT_VERSION` and added per-repo `config_fingerprint` invalidation via `ensure_repo_config()`.
+  - Added `src/neuroverse/storage/snapshot.py` (`capture_snapshot`, `verify_snapshot`) for deterministic stat-based drift detection (explicitly not claiming OS-level atomic filesystem snapshots).
+  - Added `src/neuroverse/testing/isolation.py` (`IsolationCapabilities`, `HostSubprocessProvider`, `ensure_enforced_isolation`, `filter_sensitive_env`) and wired `require_isolation` (fail-closed) + credential env filtering into `testing/runner.py`.
+
 ## [2.1.0] - 2026-12-27
 
 ### Added (Universal Multi-Language Intelligence & Documentation)

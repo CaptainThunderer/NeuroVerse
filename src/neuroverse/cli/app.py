@@ -533,6 +533,140 @@ def serve(
     )
 
 
+@app.command(name="diff-impact")
+def diff_impact_cmd(
+    path: PathArg = Path("."),
+    rev: Annotated[
+        str | None, typer.Option("--rev", help="Optional Git revision range (read-only).")
+    ] = None,
+    json_output: JsonOpt = False,
+) -> None:
+    """Analyze potential downstream impact for files changed in Git (read-only)."""
+    from neuroverse.project import Project
+
+    try:
+        proj = Project(path)
+        reports = proj.diff_impact(rev_range=rev)
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    if json_output:
+        _emit(json.dumps([r.model_dump(mode="json") for r in reports], indent=2) + "\n")
+    elif not reports:
+        out.print("No changed files reported by git diff.")
+    else:
+        for r in reports:
+            out.print(
+                f"{r.target} ({r.target_kind}): {len(r.direct_dependents)} direct, "
+                f"{len(r.transitive_dependents)} transitive"
+            )
+
+
+@app.command()
+def coverage(
+    report_file: Annotated[
+        Path, typer.Option("--report", "-r", help="Path to coverage.py JSON or LCOV file.")
+    ],
+    json_output: JsonOpt = False,
+) -> None:
+    """Import an explicit coverage.py JSON or LCOV report without executing code."""
+    from neuroverse.intelligence.coverage_import import import_coverage_py_json, import_lcov
+
+    if not report_file.is_file():
+        raise _fail(f"Coverage report not found: {report_file}")
+    snap = (
+        import_coverage_py_json(report_file)
+        if report_file.suffix.lower() == ".json"
+        else import_lcov(report_file)
+    )
+    payload = {
+        "source_path": snap.source_path,
+        "format": snap.format,
+        "imported_at": snap.imported_at,
+        "files_covered": len(snap.covered_lines),
+        "total_covered_lines": sum(len(v) for v in snap.covered_lines.values()),
+        "total_uncovered_lines": sum(len(v) for v in snap.uncovered_lines.values()),
+        "note": snap.note,
+    }
+    if json_output:
+        _emit(json.dumps(payload, indent=2) + "\n")
+    else:
+        out.print(
+            f"Coverage ({snap.format}): {payload['files_covered']} files, "
+            f"{payload['total_covered_lines']} covered / "
+            f"{payload['total_uncovered_lines']} uncovered lines"
+        )
+        out.print(f"[dim]{snap.note}[/]")
+
+
+@app.command(name="api-specs")
+def api_specs_cmd(
+    path: PathArg = Path("."),
+    json_output: JsonOpt = False,
+) -> None:
+    """Discover local OpenAPI JSON, GraphQL SDL, and Proto specs and match OpenAPI routes."""
+    from dataclasses import asdict
+
+    from neuroverse.project import Project
+
+    try:
+        proj = Project(path)
+        specs = proj.api_specs()
+        matches = proj.match_api_specs()
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    if json_output:
+        _emit(
+            json.dumps(
+                {
+                    "operations": [asdict(s) for s in specs],  # type: ignore[call-overload]
+                    "openapi_matches": [asdict(m) for m in matches],  # type: ignore[call-overload]
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+    else:
+        out.print(f"API spec operations: {len(specs)} | OpenAPI route matches: {len(matches)}")
+        for m in matches:
+            out.print(f"  {m.method} {m.path} -> {m.status}")  # type: ignore[attr-defined]
+
+
+@app.command()
+def deps(
+    path: PathArg = Path("."),
+    json_output: JsonOpt = False,
+) -> None:
+    """Inspect declared manifest dependencies reconciled against local lockfiles."""
+    from dataclasses import asdict
+
+    from neuroverse.project import Project
+
+    try:
+        proj = Project(path)
+        items = proj.dependencies_reconciled()
+    except NeuroverseError as exc:
+        raise _fail(str(exc)) from exc
+
+    if json_output:
+        _emit(
+            json.dumps(
+                {"dependencies": [asdict(i) for i in items]},  # type: ignore[call-overload]
+                indent=2,
+            )
+            + "\n"
+        )
+    else:
+        direct = sum(1 for i in items if getattr(i, "relationship", None) == "direct")
+        trans = sum(1 for i in items if getattr(i, "relationship", None) == "transitive")
+        conflicts = sum(1 for i in items if getattr(i, "status", None) == "conflict")
+        out.print(
+            f"Dependencies: {len(items)} total ({direct} direct, {trans} transitive, "
+            f"{conflicts} conflicts)"
+        )
+
+
 def main() -> None:
     app()
 

@@ -129,14 +129,22 @@ class Project:
         timeout_seconds: int = 120,
         save_history: bool = True,
         save_as_baseline: bool = False,
+        require_isolation: bool = True,
+        isolation_provider: object | None = None,
     ) -> TestRunResult:
-        """Execute tests in a controlled subprocess. Requires ``authorized=True``."""
+        """Execute tests in a controlled subprocess. Requires ``authorized=True``.
+
+        Defaults to ``require_isolation=True`` (fails closed if no enforced isolation
+        provider is available on this host).
+        """
         run = execute_tests(
             self.root,
             authorized=authorized,
             framework=framework,
             target=target,
             timeout_seconds=timeout_seconds,
+            require_isolation=require_isolation,
+            isolation_provider=isolation_provider,  # type: ignore[arg-type]
         )
         if save_history:
             store = HistoryStore(default_db_path(self.root))
@@ -153,6 +161,124 @@ class Project:
     def report(self) -> str:
         """Generate a Markdown diagnostic report for the repository."""
         return generate_markdown_report(self._ensure_scan())
+
+    def diff_impact(self, rev_range: str | None = None) -> list[ImpactReport]:
+        """Run optional read-only Git diff impact analysis across changed repository files."""
+        from neuroverse.intelligence.diff_impact import get_git_changed_files
+
+        res = self._ensure_scan()
+        changed = get_git_changed_files(self.root, rev_range=rev_range)
+        return [analyze_impact(res, path) for path in changed]
+
+    def import_coverage(self, coverage_path: str | os.PathLike[str]) -> object:
+        """Import a trusted ``coverage.py`` JSON or LCOV report without executing code."""
+        from neuroverse.intelligence.coverage_import import (
+            import_coverage_py_json,
+            import_lcov,
+        )
+
+        p = Path(coverage_path)
+        if p.suffix.lower() == ".json":
+            return import_coverage_py_json(p)
+        return import_lcov(p)
+
+    def api_specs(self) -> list[object]:
+        """Parse local OpenAPI JSON, GraphQL SDL, and ``.proto`` specs found during scanning."""
+        from neuroverse.analyzers.api_specs import (
+            ApiSpecOperation,
+            parse_graphql_sdl,
+            parse_openapi_json,
+            parse_proto_services,
+        )
+        from neuroverse.scanner.paths import read_bytes_safe
+
+        res = self._ensure_scan()
+        ops: list[ApiSpecOperation] = []
+        for f in res.files:
+            if f.skipped_reason is not None:
+                continue
+            low = f.path.lower()
+            if not low.endswith((".json", ".graphql", ".gql", ".proto")):
+                continue
+            try:
+                text = read_bytes_safe(self.root / f.path, self.config.max_file_size_bytes).decode(
+                    "utf-8", errors="replace"
+                )
+            except OSError:
+                continue
+            if low.endswith(".json"):
+                ops.extend(parse_openapi_json(text, f.path))
+            elif low.endswith((".graphql", ".gql")):
+                ops.extend(parse_graphql_sdl(text, f.path))
+            elif low.endswith(".proto"):
+                ops.extend(parse_proto_services(text, f.path))
+        return list(ops)
+
+    def lockfiles(self) -> list[object]:
+        """Parse supported offline lockfiles discovered in the repository."""
+        from neuroverse.analyzers.lockfiles import (
+            LockfilePackage,
+            parse_cargo_lock,
+            parse_composer_lock,
+            parse_gemfile_lock,
+            parse_go_sum,
+            parse_package_lock_json,
+            parse_package_resolved,
+            parse_packages_lock_json,
+            parse_pnpm_lock_yaml,
+            parse_python_toml_lock,
+            parse_yarn_lock,
+        )
+        from neuroverse.scanner.paths import read_bytes_safe
+
+        res = self._ensure_scan()
+        parsers = {
+            "go.sum": parse_go_sum,
+            "cargo.lock": parse_cargo_lock,
+            "composer.lock": parse_composer_lock,
+            "gemfile.lock": parse_gemfile_lock,
+            "packages.lock.json": parse_packages_lock_json,
+            "package.resolved": parse_package_resolved,
+            "package-lock.json": parse_package_lock_json,
+            "pnpm-lock.yaml": parse_pnpm_lock_yaml,
+            "yarn.lock": parse_yarn_lock,
+            "poetry.lock": parse_python_toml_lock,
+            "uv.lock": parse_python_toml_lock,
+            "pdm.lock": parse_python_toml_lock,
+        }
+        out: list[LockfilePackage] = []
+        for f in res.files:
+            if f.skipped_reason is not None:
+                continue
+            name = Path(f.path).name.lower()
+            parser = parsers.get(name)
+            if parser is None:
+                continue
+            try:
+                text = read_bytes_safe(self.root / f.path, self.config.max_file_size_bytes).decode(
+                    "utf-8", errors="replace"
+                )
+            except OSError:
+                continue
+            out.extend(parser(text, f.path).packages)
+        return list(out)
+
+    def dependencies_reconciled(self) -> list[object]:
+        """Reconcile declared manifest dependencies against discovered lockfile packages."""
+        from neuroverse.analyzers.lockfiles import LockfilePackage, reconcile_manifest_and_lockfiles
+
+        res = self._ensure_scan()
+        locked = [p for p in self.lockfiles() if isinstance(p, LockfilePackage)]
+        return list(reconcile_manifest_and_lockfiles(res.dependencies, locked))
+
+    def match_api_specs(self) -> list[object]:
+        """Match discovered OpenAPI operations against scanned backend routes."""
+        from neuroverse.analyzers.api_specs import ApiSpecOperation, match_openapi_to_routes
+
+        res = self._ensure_scan()
+        ops = [o for o in self.api_specs() if isinstance(o, ApiSpecOperation)]
+        routes = [(r.id, r.method, r.normalized_path, r.file, r.line) for r in res.api.routes]
+        return list(match_openapi_to_routes(ops, routes))
 
 
 # Backwards-compatible legacy handles preserving ``graph()`` as a method

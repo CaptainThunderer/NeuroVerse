@@ -476,6 +476,10 @@ def create_app(
         except AuthorizationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except NeuroverseError as exc:
+            from neuroverse.testing.isolation import IsolationUnavailableError
+
+            if isinstance(exc, IsolationUnavailableError):
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
         store = state.store()

@@ -16,6 +16,15 @@ from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar
 
 from neuroverse.analyzers.base import Analyzer, AnalyzerContext, AnalyzerResult
+from neuroverse.analyzers.manifests_extended import (
+    parse_cargo_toml,
+    parse_composer_json,
+    parse_csproj,
+    parse_gemfile,
+    parse_go_mod,
+    parse_package_swift,
+    parse_pom_xml,
+)
 from neuroverse.models.dependencies import DependencyDecl, DependencyEcosystem, DependencyScope
 from neuroverse.models.files import FileInfo, FileRole, ScanWarning
 from neuroverse.names import normalize_python_name
@@ -32,8 +41,7 @@ _EGG = re.compile(r"#egg=(?P<name>[A-Za-z0-9._-]+)")
 _COMMENT = re.compile(r"(^|\s)#.*$")
 _DEV_HINT = re.compile(r"dev|test|lint|doc|ci", re.IGNORECASE)
 _UNSUPPORTED = frozenset(
-    {"setup.py", "setup.cfg", "pipfile", "go.mod", "cargo.toml", "pom.xml",
-     "build.gradle", "build.gradle.kts", "gemfile", "composer.json"}
+    {"setup.py", "setup.cfg", "pipfile", "build.gradle", "build.gradle.kts"}
 )  # fmt: skip
 
 
@@ -252,6 +260,34 @@ class ManifestAnalyzer(Analyzer):
                 result.dependencies.extend(parse_pyproject(text, file.path))
             elif name == "package.json":
                 result.dependencies.extend(parse_package_json(text, file.path))
+            elif name == "go.mod":
+                ext = parse_go_mod(text, file.path)
+                result.dependencies.extend(ext.declarations)
+                result.warnings.extend(ext.warnings)
+            elif name == "cargo.toml":
+                ext = parse_cargo_toml(text, file.path)
+                result.dependencies.extend(ext.declarations)
+                result.warnings.extend(ext.warnings)
+            elif name == "pom.xml":
+                ext = parse_pom_xml(text, file.path)
+                result.dependencies.extend(ext.declarations)
+                result.warnings.extend(ext.warnings)
+            elif name == "composer.json":
+                ext = parse_composer_json(text, file.path)
+                result.dependencies.extend(ext.declarations)
+                result.warnings.extend(ext.warnings)
+            elif name == "gemfile":
+                ext = parse_gemfile(text, file.path)
+                result.dependencies.extend(ext.declarations)
+                result.warnings.extend(ext.warnings)
+            elif name.endswith(".csproj"):
+                ext = parse_csproj(text, file.path)
+                result.dependencies.extend(ext.declarations)
+                result.warnings.extend(ext.warnings)
+            elif name == "package.swift":
+                ext = parse_package_swift(text, file.path)
+                result.dependencies.extend(ext.declarations)
+                result.warnings.extend(ext.warnings)
             else:
                 result.dependencies.extend(parse_requirements_txt(text, file.path, result.warnings))
         except (OSError, ValueError) as exc:  # tomllib/json errors are ValueError subclasses

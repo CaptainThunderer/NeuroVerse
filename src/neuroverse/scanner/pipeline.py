@@ -222,6 +222,10 @@ def scan_repository(
             else repo_root / ".neuroverse" / "scan_cache.db"
         )
         scan_cache = ScanCache(cache_db)
+        from neuroverse.storage.cache import compute_config_fingerprint
+
+        cfg_fp = compute_config_fingerprint(config.model_dump(mode="json"))
+        scan_cache.ensure_repo_config(str(repo_root), cfg_fp)
         cached_entries = scan_cache.load_fingerprints(str(repo_root))
         cached_modules = scan_cache.load_modules(str(repo_root))
 
@@ -265,18 +269,14 @@ def scan_repository(
     check_cancelled("hash")
     notify("hash", total, total)
 
-    if scan_cache is not None:
-        new_entries = [
-            CachedFileEntry(
-                path=found.rel_path,
-                size_bytes=found.size_bytes,
-                mtime_ns=found.mtime_ns,
-                sha256=info.sha256,
-            )
-            for found, info in zip(walked.files, files, strict=True)
-            if info.sha256 is not None
-        ]
-        scan_cache.save_fingerprints(str(repo_root), new_entries)
+    from neuroverse.storage.snapshot import capture_snapshot, verify_snapshot
+
+    _sha_map = {f.path: f.sha256 for f in files if f.sha256 is not None}
+    pre_snapshot = capture_snapshot(
+        repo_root,
+        [f.path for f in files if f.skipped_reason is None],
+        sha256_by_path=_sha_map,
+    )
 
     merged = AnalyzerResult()
     for analyzer in analyzers:
@@ -303,7 +303,36 @@ def scan_repository(
             )
     warnings.extend(merged.warnings)
 
-    if scan_cache is not None:
+    snap_check = verify_snapshot(
+        repo_root,
+        pre_snapshot,
+        verify_content=True,
+        max_file_size_bytes=config.max_file_size_bytes,
+    )
+    if not snap_check.consistent:
+        warnings.append(
+            ScanWarning(
+                code="snapshot-inconsistent",
+                message=(
+                    f"Repository changed during scan (mode={snap_check.verification_mode}, "
+                    f"modified={list(snap_check.modified_paths)}, "
+                    f"deleted={list(snap_check.deleted_paths)}); "
+                    "cache publication skipped to avoid mixing versions."
+                ),
+            )
+        )
+    elif scan_cache is not None:
+        new_entries = [
+            CachedFileEntry(
+                path=found.rel_path,
+                size_bytes=found.size_bytes,
+                mtime_ns=found.mtime_ns,
+                sha256=info.sha256,
+            )
+            for found, info in zip(walked.files, files, strict=True)
+            if info.sha256 is not None
+        ]
+        scan_cache.save_fingerprints(str(repo_root), new_entries)
         sha_by_path = {f.path: f.sha256 for f in files if f.sha256 is not None}
         to_cache = [
             (m.path, sha_by_path[m.path], m) for m in merged.modules if m.path in sha_by_path
@@ -344,6 +373,61 @@ def scan_repository(
     tests_info = TestIntelligence(discovered_suites=test_suites)
     check_cancelled("graph")
     notify("graph")
+    locked_for_graph: list[tuple[str, str, str, str, str, int | None]] = []
+    from neuroverse.analyzers.lockfiles import (
+        parse_cargo_lock,
+        parse_composer_lock,
+        parse_gemfile_lock,
+        parse_go_sum,
+        parse_package_lock_json,
+        parse_package_resolved,
+        parse_packages_lock_json,
+        parse_pnpm_lock_yaml,
+        parse_python_toml_lock,
+        parse_yarn_lock,
+    )
+    from neuroverse.scanner.paths import read_bytes_safe as _read_lock_bytes
+
+    _lock_parsers = {
+        "go.sum": parse_go_sum,
+        "cargo.lock": parse_cargo_lock,
+        "composer.lock": parse_composer_lock,
+        "gemfile.lock": parse_gemfile_lock,
+        "packages.lock.json": parse_packages_lock_json,
+        "package.resolved": parse_package_resolved,
+        "package-lock.json": parse_package_lock_json,
+        "pnpm-lock.yaml": parse_pnpm_lock_yaml,
+        "yarn.lock": parse_yarn_lock,
+        "poetry.lock": parse_python_toml_lock,
+        "uv.lock": parse_python_toml_lock,
+        "pdm.lock": parse_python_toml_lock,
+    }
+    for _lf in files:
+        if _lf.skipped_reason is not None:
+            continue
+        _lp = _lock_parsers.get(Path(_lf.path).name.lower())
+        if _lp is None:
+            continue
+        try:
+            _lt = _read_lock_bytes(repo_root / _lf.path, config.max_file_size_bytes).decode(
+                "utf-8", errors="replace"
+            )
+            _lres = _lp(_lt, _lf.path)
+            warnings.extend(_lres.warnings)
+            for _pkg in _lres.packages:
+                locked_for_graph.append(
+                    (
+                        _pkg.ecosystem.value,
+                        _pkg.name,
+                        _pkg.version,
+                        _pkg.source_path,
+                        _pkg.scope.value,
+                        _pkg.line,
+                    )
+                )
+        except OSError:
+            continue
+
     graph = build_graph(
         repo_root.name,
         files,
@@ -352,6 +436,7 @@ def scan_repository(
         frameworks,
         api=api,
         findings=findings,
+        locked_packages=locked_for_graph,
     )
     check_cancelled("static-analysis")
     notify("static-analysis")

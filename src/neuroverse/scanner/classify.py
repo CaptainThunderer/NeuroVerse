@@ -113,7 +113,7 @@ MANIFEST_NAMES = frozenset(
     {
         "pyproject.toml", "setup.py", "setup.cfg", "pipfile", "package.json", "go.mod",
         "cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts", "gemfile",
-        "composer.json",
+        "composer.json", "package.swift",
     }
 )  # fmt: skip
 _REQUIREMENTS_NAME = re.compile(r"^requirements([-_.].+)?\.txt$", re.IGNORECASE)
@@ -153,7 +153,7 @@ _DOC_STEMS = frozenset({"readme", "license", "licence", "changelog", "contributi
 def is_manifest_name(rel_path: str) -> bool:
     path = PurePosixPath(rel_path)
     name = path.name.lower()
-    if name in MANIFEST_NAMES or _REQUIREMENTS_NAME.match(name):
+    if name in MANIFEST_NAMES or name.endswith(".csproj") or _REQUIREMENTS_NAME.match(name):
         return True
     return path.suffix.lower() == ".txt" and path.parent.name.lower() == "requirements"
 

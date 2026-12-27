@@ -12,6 +12,13 @@ from neuroverse.models.common import NeuroModel
 class DependencyEcosystem(StrEnum):
     PYTHON = "python"
     NPM = "npm"
+    GO = "go"
+    RUST = "rust"
+    JVM = "jvm"
+    PHP = "php"
+    RUBY = "ruby"
+    DOTNET = "dotnet"
+    SWIFT = "swift"
 
 
 class DependencyScope(StrEnum):

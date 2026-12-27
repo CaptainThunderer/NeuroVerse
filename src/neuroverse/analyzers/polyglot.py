@@ -194,6 +194,82 @@ def _extract_calls(body_text: str) -> list[str]:
     return calls
 
 
+def extract_brace_body(clean_text: str, search_start: int) -> str | None:
+    """Return the substring inside the next balanced ``{ ... }`` block starting at/after
+    ``search_start``, stopping at ``;`` if a prototype/abstract declaration precedes ``{``.
+    """
+    n = len(clean_text)
+    i = search_start
+    while i < n:
+        ch = clean_text[i]
+        if ch == "{":
+            body_start = i + 1
+            depth = 1
+            j = body_start
+            while j < n and depth > 0:
+                if clean_text[j] == "{":
+                    depth += 1
+                elif clean_text[j] == "}":
+                    depth -= 1
+                j += 1
+            if depth == 0:
+                return clean_text[body_start : j - 1]
+            # Unclosed brace (malformed source): do not guess beyond EOF.
+            return None
+        if ch == ";":
+            return None
+        i += 1
+    return None
+
+
+def extract_scoped_calls(
+    clean_text: str,
+    match_start: int,
+    match_end: int,
+    *,
+    allow_expr_body: bool = False,
+) -> list[str]:
+    """Extract calls strictly from the enclosing function/method body (never signature/file).
+
+    Returns ``[]`` if no balanced body block or safe expression body can be isolated.
+    """
+    # If the match itself already ended with '{', start right before it.
+    probe = (
+        match_end - 1 if match_end > match_start and clean_text[match_end - 1] == "{" else match_end
+    )
+    if allow_expr_body:
+        n = len(clean_text)
+        i = probe
+        while i < n and clean_text[i] not in ("{", ";", "\n"):
+            if clean_text[i] == "=" and (i + 1 < n and clean_text[i + 1] == ">"):
+                expr_start = i + 2
+                j = expr_start
+                while j < n and clean_text[j] in (" ", "\t"):
+                    j += 1
+                if j < n and clean_text[j] == "{":
+                    break
+                end = clean_text.find(";", expr_start)
+                nl = clean_text.find("\n", expr_start)
+                stop = min([x for x in (end, nl, n) if x != -1])
+                return _extract_calls(clean_text[expr_start:stop])
+            if clean_text[i] == "=" and (i + 1 >= n or clean_text[i + 1] != "="):
+                expr_start = i + 1
+                j = expr_start
+                while j < n and clean_text[j] in (" ", "\t"):
+                    j += 1
+                if j < n and clean_text[j] == "{":
+                    break
+                end = clean_text.find(";", expr_start)
+                nl = clean_text.find("\n", expr_start)
+                stop = min([x for x in (end, nl, n) if x != -1])
+                return _extract_calls(clean_text[expr_start:stop])
+            i += 1
+    body = extract_brace_body(clean_text, probe)
+    if body is None:
+        return []
+    return _extract_calls(body)
+
+
 @dataclass(slots=True)
 class ParsedUnit:
     path: str
@@ -270,7 +346,6 @@ class JavaAdapter:
                     bases=bases,
                 )
             )
-        calls = _extract_calls(clean)
         for m in self._METH.finditer(clean):
             m_name = m.group(1)
             if m_name in _CONTROL_KEYWORDS:
@@ -283,7 +358,7 @@ class JavaAdapter:
                     parent=current_class,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end()),
                 )
             )
         entry = "contains Java main(String[] args)" if "static void main" in clean else None
@@ -373,7 +448,6 @@ class _CStyleAdapter:
                     bases=bases,
                 )
             )
-        calls = _extract_calls(clean)
         entry: str | None = None
         for m in self._FN.finditer(clean):
             fn_name = m.group(1)
@@ -393,7 +467,7 @@ class _CStyleAdapter:
                     kind=SymbolKind.FUNCTION,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end()),
                 )
             )
         stem = PurePosixPath(file.path).stem
@@ -523,7 +597,6 @@ class PhpAdapter:
                     bases=bases,
                 )
             )
-        calls = _extract_calls(clean)
         for m in self._FN.finditer(clean):
             fn_name = m.group(1)
             params = [
@@ -538,7 +611,7 @@ class PhpAdapter:
                     parent=current_class,
                     line=_line_number(clean, m.start()),
                     parameters=params,
-                    calls=calls,
+                    calls=extract_scoped_calls(clean, m.start(), m.end()),
                 )
             )
         return ParsedUnit(
