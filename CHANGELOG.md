@@ -5,11 +5,16 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [Unreleased]
 
-### Added (2.1.0 Development — Universal Multi-Language Intelligence & Documentation)
-- **Extensible Language Adapter Registry (`src/neuroverse/analyzers/languages.py`)**: Centralized `LanguageAdapterSpec` and `DEFAULT_LANGUAGE_REGISTRY` driving honest `LanguageStat.analysis_capability` reporting in `pipeline.py`.
-- **9 Additional Structural Language Adapters (`src/neuroverse/analyzers/polyglot_extended.py`)**: Zero-dependency, comment/string-aware structural parsing for **Go, Rust, C#, Ruby, Kotlin, Swift, Scala, Shell, and SQL** (alongside existing **Java, C, C++, and PHP**). No external SDKs or runtime code execution required; uncomputed complexity metrics remain `None`.
-- **Multi-Language Benchmark & Tests**: Added `scripts/benchmark_polyglot.py` (16-language cold/warm/memory benchmark) and `tests/test_polyglot_extended.py`.
-- **Documentation**: Added `docs/LANGUAGE_SUPPORT.md` (capability matrix + `tree-sitter-language-pack` offline evaluation) and `docs/MIGRATION_1_TO_2.md`; updated `docs/INDEX.md`.
+## [2.1.0] - 2026-12-27
+
+### Added (Universal Multi-Language Intelligence & Documentation)
+- **Extensible Language Adapter Registry (`src/neuroverse/analyzers/languages.py`)**: Centralized `LanguageAdapterSpec` and `DEFAULT_LANGUAGE_REGISTRY` driving honest `LanguageStat.analysis_capability` reporting in `pipeline.py` (with `supports_calls=False` accurately declared for Shell and SQL).
+- **9 Additional Structural Language Adapters (`src/neuroverse/analyzers/polyglot_extended.py`)**: Zero-dependency, comment/string-aware structural parsing for **Go, Rust, C#, Ruby, Kotlin, Swift, Scala, Shell, and SQL** (alongside existing **Java, C, C++, and PHP**). Handles Go raw backtick strings, Rust lifetime tokens and `impl Trait for Type` base merging, Kotlin/Swift/Scala triple-quoted strings, and Shell function forms. No external SDKs or runtime code execution required; uncomputed complexity metrics remain `None`.
+- **Multi-Language Benchmark & Tests**: Added `scripts/benchmark_polyglot.py` (16-language cold/warm/memory benchmark with reconciled 5-category `ImportResolution` accounting and `--scale small|medium` presets) and `tests/test_polyglot_extended.py` (including malformed-source, raw-string, lifetime, and capability-metadata regression tests).
+- **Documentation**: Added `docs/LANGUAGE_SUPPORT.md` (capability matrix, structural limitations disclosure, `tree-sitter-language-pack` offline evaluation, and verified benchmark baseline) and `docs/MIGRATION_1_TO_2.md`; updated `docs/INDEX.md`.
+
+### Known Limitations
+- The 13 structural adapters perform comment/string-aware **structural** parsing (not full AST or semantic compilation); call extraction is file-level (capped at 25 callee names per file) for the 11 languages that support it, and stdlib tables currently cover Python, C, C++, and Java only.
 
 ## [2.0.0] - 2026-12-27
 
