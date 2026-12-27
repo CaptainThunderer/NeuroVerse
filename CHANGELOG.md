@@ -39,6 +39,10 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
   - Exposed `Project.analyze_jsts_dataflow()`, `Project.analyze_jsts_taint()`, and extended `GET /api/intelligence/dataflow` and `GET /api/intelligence/taint` additively with JS/TS coverage and `jsts_files_analyzed`.
   - Hardened `verify_snapshot()` (`src/neuroverse/storage/snapshot.py`) and `scan_repository()` (`src/neuroverse/scanner/pipeline.py`) with post-analysis inventory re-walk to detect newly created files (`added_paths`) and renames (delete + add pairs), skipping cache publication on drift.
   - Bumped `ANALYZER_CACHE_VERSION` to `"2.2-jsts-dataflow-v1"` and added cross-language ground-truth evaluation + snapshot hardening tests in `tests/evaluation/test_milestone8_jsts_eval.py`.
+- **JavaScript & TypeScript Interprocedural Intelligence (Milestone 9)**:
+  - Added `src/neuroverse/intelligence/js_interprocedural.py` reusing `analyzers.tree_sitter_js`, `intelligence.js_dataflow`, and shared `interprocedural.py` models (`language` field added compatibly to `FunctionSummary`, `CallResolution`, `InterprocDataFlowEdge`, and `InterprocTaintFinding`).
+  - Supports ES module named, aliased, default, and namespace imports/exports, relative `.js`/`.ts`/`.tsx` resolution, dynamic `import()` reported honestly as `unsupported`, bounded fixed-point propagation (`MAX_JS_FIXED_POINT_ROUNDS = 6`), direct/mutual recursion and cyclic-import termination, call-site isolation, and advisory-only sanitizers.
+  - Added `Project.analyze_jsts_interprocedural_dataflow()`, `Project.analyze_jsts_interprocedural_taint()`, extended `GET /api/intelligence/interproc` with JS/TS coverage and distinct `language` fields, updated `DataFlowExplorer.tsx` and `TaintExplorer.tsx` with `[language]` badges on interprocedural items, bumped `ANALYZER_CACHE_VERSION` to `"2.2-jsts-interproc-v1"`, and added `tests/evaluation/test_milestone9_jsts_interproc.py`.
 
 ## [2.1.0] - 2026-12-27
 

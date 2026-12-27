@@ -40,4 +40,10 @@ These power the **Data Flow**, **Taint**, and **Traces** tabs inside `frontend/s
 - **Supported constructs:** `function_declaration`, `method_definition`, `arrow_function`, `function_expression`, `const`/`let`/`var` declarations, assignment/reassignment versioning (`name#1`, `name#2`), `return_statement`, `if_statement` conditional context, and `await_expression` unwrapping.
 - **Advisory-only JS/TS sanitizers:** `DOMPurify.sanitize`, `escapeHtml`, `encodeURIComponent`, and `path.basename` never unconditionally suppress findings (`confidence="low"` with context caveats).
 - **Public APIs:** `Project.analyze_jsts_dataflow()`, `Project.analyze_jsts_taint()`, and additive JS/TS support on `GET /api/intelligence/dataflow` and `GET /api/intelligence/taint`.
-- **Scope:** Intraprocedural only; JS/TS interprocedural summaries remain deferred. `ANALYZER_CACHE_VERSION` is bumped to `"2.2-jsts-dataflow-v1"`.
+- **Scope:** Intraprocedural in `js_dataflow.py`; cross-function summaries live in `js_interprocedural.py`.
+
+## JavaScript & TypeScript Interprocedural Analysis (Milestone 9)
+`src/neuroverse/intelligence/js_interprocedural.py` extends interprocedural summaries, call resolution, data-flow edges, and conservative taint findings to JavaScript, TypeScript, and TSX using the shared `interprocedural.py` dataclasses (with additive `language` fields):
+- **Call & module resolution:** Same-module calls plus ES module named, aliased, default, and namespace imports/exports and relative path resolution (`.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`, `.cjs`, and `/index.*`). Dynamic `import()` is reported honestly as `unsupported`; CommonJS `require()` and dynamic property calls remain `unresolved`.
+- **Bounds & recursion:** `MAX_JS_FIXED_POINT_ROUNDS = 6`, `MAX_JS_SUMMARIES = 1000`, `MAX_JS_CALL_RESOLUTIONS = 2000`, `MAX_JS_FINDINGS = 500`. Detects direct/mutual recursion and terminates safely on cyclic module imports.
+- **Public API & Server:** `Project.analyze_jsts_interprocedural_dataflow()`, `Project.analyze_jsts_interprocedural_taint()`, and `GET /api/intelligence/interproc` (keeping Python, JS, TS, and TSX identities distinct). `ANALYZER_CACHE_VERSION = "2.2-jsts-interproc-v1"`.

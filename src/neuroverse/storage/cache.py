@@ -16,7 +16,7 @@ from neuroverse.models.code import ModuleInfo
 logger = logging.getLogger(__name__)
 
 # Bump whenever analyzer semantics change during development without a package version bump.
-ANALYZER_CACHE_VERSION = "2.2-jsts-dataflow-v1"
+ANALYZER_CACHE_VERSION = "2.2-jsts-interproc-v1"
 CACHE_FORMAT_VERSION = f"{SCHEMA_VERSION}:nv-{__version__}:an-{ANALYZER_CACHE_VERSION}"
 
 

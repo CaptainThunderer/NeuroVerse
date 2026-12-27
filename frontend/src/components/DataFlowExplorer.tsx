@@ -316,6 +316,7 @@ export const DataFlowExplorer: React.FC<DataFlowExplorerProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-[10px] text-cyan-200 truncate">
+                        <span className="text-slate-400 mr-1">[{e.language ?? "python"}]</span>
                         {e.caller_id} → {e.callee_id}
                       </span>
                       <span className="text-[9.5px] px-1 rounded bg-slate-950 border border-slate-700 text-slate-300 shrink-0">

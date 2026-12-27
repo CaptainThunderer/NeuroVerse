@@ -554,6 +554,7 @@ export interface TaintReport {
 
 export interface FunctionSummary {
   function_id: string;
+  language?: string;
   path: string;
   scope: string;
   line: number;
@@ -567,6 +568,7 @@ export interface FunctionSummary {
 
 export interface CallResolution {
   caller_id: string;
+  language?: string;
   caller_path: string;
   line: number;
   callee_expr: string;
@@ -577,6 +579,7 @@ export interface CallResolution {
 
 export interface InterprocDataFlowEdge {
   kind: "arg_to_param" | "return_to_caller" | string;
+  language?: string;
   caller_id: string;
   callee_id: string;
   line: number;
@@ -587,6 +590,7 @@ export interface InterprocDataFlowEdge {
 
 export interface InterprocTaintFinding {
   caller_id: string;
+  language?: string;
   callee_id: string;
   path: string;
   line: number;
@@ -604,6 +608,7 @@ export interface InterproceduralReport {
   supported_languages: string[];
   unsupported_languages: string[];
   python_files_analyzed: number;
+  jsts_files_analyzed?: number;
   totals: {
     summaries: number;
     call_resolutions: number;

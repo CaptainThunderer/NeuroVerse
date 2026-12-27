@@ -401,6 +401,18 @@ class Project:
             out.extend(analyze_jsts_taint(rel, text))
         return list(out)
 
+    def analyze_jsts_interprocedural_dataflow(self) -> object:
+        """Run conservative cross-function JavaScript/TypeScript data-flow analysis."""
+        from neuroverse.intelligence.js_interprocedural import analyze_jsts_interprocedural
+
+        return analyze_jsts_interprocedural(self._jsts_sources())
+
+    def analyze_jsts_interprocedural_taint(self) -> list[object]:
+        """Return conservative cross-function JavaScript/TypeScript taint findings."""
+        from neuroverse.intelligence.js_interprocedural import analyze_jsts_interprocedural
+
+        return list(analyze_jsts_interprocedural(self._jsts_sources()).taint_findings)
+
 
 # Backwards-compatible legacy handles preserving ``graph()`` as a method
 class Neuroverse(Project):

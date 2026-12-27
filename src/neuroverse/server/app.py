@@ -64,6 +64,7 @@ from neuroverse.intelligence.js_dataflow import (
     analyze_jsts_dataflow,
     analyze_jsts_taint,
 )
+from neuroverse.intelligence.js_interprocedural import analyze_jsts_interprocedural
 from neuroverse.intelligence.runtime_trace import (
     MAX_TRACE_BYTES,
     _is_safe_rel_path,
@@ -681,37 +682,48 @@ def create_app(
         def _compute() -> dict[str, Any]:
             assert state.latest_result is not None
             py_sources = _collect_python_sources()
-            rep = analyze_interprocedural(py_sources)
+            js_sources = _collect_jsts_sources()
+            py_rep = analyze_interprocedural(py_sources)
+            js_rep = analyze_jsts_interprocedural(js_sources)
+            supported = ["python", "javascript", "typescript", "tsx"]
             other_langs = sorted(
                 {
                     lang.language
                     for lang in state.latest_result.languages
-                    if lang.language != "python"
+                    if lang.language not in supported
                 }
             )
+            all_summaries = list(py_rep.summaries) + list(js_rep.summaries)
+            all_resolutions = list(py_rep.call_resolutions) + list(js_rep.call_resolutions)
+            all_edges = list(py_rep.dataflow_edges) + list(js_rep.dataflow_edges)
+            all_findings = list(py_rep.taint_findings) + list(js_rep.taint_findings)
+            all_recursive = list(py_rep.recursive_functions) + list(js_rep.recursive_functions)
             return {
-                "supported_languages": ["python"],
+                "supported_languages": supported,
                 "unsupported_languages": other_langs,
                 "python_files_analyzed": len(py_sources),
+                "jsts_files_analyzed": len(js_sources),
                 "totals": {
-                    "summaries": len(rep.summaries),
-                    "call_resolutions": len(rep.call_resolutions),
-                    "dataflow_edges": len(rep.dataflow_edges),
-                    "taint_findings": len(rep.taint_findings),
-                    "recursive_functions": len(rep.recursive_functions),
+                    "summaries": len(all_summaries),
+                    "call_resolutions": len(all_resolutions),
+                    "dataflow_edges": len(all_edges),
+                    "taint_findings": len(all_findings),
+                    "recursive_functions": len(all_recursive),
                 },
-                "summaries": [dataclasses.asdict(s) for s in rep.summaries[:limit]],
-                "call_resolutions": [dataclasses.asdict(c) for c in rep.call_resolutions[:limit]],
-                "dataflow_edges": [dataclasses.asdict(e) for e in rep.dataflow_edges[:limit]],
-                "taint_findings": [dataclasses.asdict(f) for f in rep.taint_findings[:limit]],
-                "recursive_functions": list(rep.recursive_functions),
-                "fixed_point_converged": rep.fixed_point_converged,
-                "truncated": rep.truncated
-                or len(rep.summaries) > limit
-                or len(rep.call_resolutions) > limit
-                or len(rep.dataflow_edges) > limit
-                or len(rep.taint_findings) > limit,
-                "limitations": list(rep.limitations),
+                "summaries": [dataclasses.asdict(s) for s in all_summaries[:limit]],
+                "call_resolutions": [dataclasses.asdict(c) for c in all_resolutions[:limit]],
+                "dataflow_edges": [dataclasses.asdict(e) for e in all_edges[:limit]],
+                "taint_findings": [dataclasses.asdict(f) for f in all_findings[:limit]],
+                "recursive_functions": all_recursive,
+                "fixed_point_converged": py_rep.fixed_point_converged
+                and js_rep.fixed_point_converged,
+                "truncated": py_rep.truncated
+                or js_rep.truncated
+                or len(all_summaries) > limit
+                or len(all_resolutions) > limit
+                or len(all_edges) > limit
+                or len(all_findings) > limit,
+                "limitations": list(py_rep.limitations) + list(js_rep.limitations),
                 "persistence_note": (
                     "Function summaries are computed on demand for the current scan; "
                     "they are not persisted in SQLite."

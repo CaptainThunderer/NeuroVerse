@@ -35,6 +35,7 @@ class FunctionSummary:
     param_to_sinks: tuple[tuple[int, str, str, int], ...] = ()  # (idx, ctx, rule, line)
     advisory_sanitizers: tuple[str, ...] = ()
     is_recursive: bool = False
+    language: str = "python"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,9 +44,10 @@ class CallResolution:
     caller_path: str
     line: int
     callee_expr: str
-    status: str  # "resolved" | "ambiguous" | "unresolved"
+    status: str  # "resolved" | "ambiguous" | "unresolved" | "unsupported"
     target_id: str | None = None
     candidates: tuple[str, ...] = ()
+    language: str = "python"
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +59,7 @@ class InterprocDataFlowEdge:
     source: str
     target: str
     confidence: str = "medium"
+    language: str = "python"
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +78,7 @@ class InterprocTaintFinding:
     limitation: str = (
         "Conservative static interprocedural estimate; does not prove runtime exploitability."
     )
+    language: str = "python"
 
 
 @dataclass(frozen=True, slots=True)

@@ -189,4 +189,4 @@ def test_snapshot_detects_added_deleted_renamed_and_content_drift(tmp_path: Path
 
 
 def test_cache_version_bumped_for_jsts() -> None:
-    assert ANALYZER_CACHE_VERSION == "2.2-jsts-dataflow-v1"
+    assert ANALYZER_CACHE_VERSION == "2.2-jsts-interproc-v1"

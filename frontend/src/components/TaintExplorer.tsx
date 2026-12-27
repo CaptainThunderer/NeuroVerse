@@ -202,6 +202,7 @@ export const TaintExplorer: React.FC<TaintExplorerProps> = ({
                 </span>
               </div>
               <div className="text-[10px] font-mono text-slate-300 truncate">
+                <span className="text-cyan-300 mr-1">[{f.language ?? "python"}]</span>
                 {f.chain.join(" → ")} ({f.path}:{f.line})
               </div>
               {f.advisory_notes.length > 0 && (
