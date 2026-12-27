@@ -483,3 +483,170 @@ export interface SnapshotSummary {
   files_total: number;
   findings_count: number;
 }
+
+// --- Milestone 6: Data Flow, Taint, Interprocedural & Runtime Trace ---
+
+export interface DataFlowStep {
+  path: string;
+  scope: string;
+  kind: "param" | "assign" | "reassign" | "call_arg" | "return" | string;
+  source: string;
+  target: string;
+  line: number;
+  column: number;
+  conditional: boolean;
+  condition?: string | null;
+  confidence: string;
+}
+
+export interface FunctionDataFlow {
+  path: string;
+  scope: string;
+  line: number;
+  parameters: string[];
+  steps: DataFlowStep[];
+  truncated: boolean;
+  limitations: string[];
+}
+
+export interface DataFlowReport {
+  supported_languages: string[];
+  unsupported_languages: string[];
+  python_files_analyzed: number;
+  functions_total: number;
+  steps_total: number;
+  truncated_functions: number;
+  truncated: boolean;
+  functions: FunctionDataFlow[];
+  limitations: string[];
+}
+
+export interface TaintFinding {
+  path: string;
+  scope: string;
+  source_rule: string;
+  source_line: number;
+  sink_rule: string;
+  sink_context: string;
+  sink_line: number;
+  status: "potential" | "conditional" | string;
+  confidence: "medium" | "low" | string;
+  variable: string;
+  sanitized_other_contexts: string[];
+  advisory_notes: string[];
+  limitation: string;
+}
+
+export interface TaintReport {
+  supported_languages: string[];
+  unsupported_languages: string[];
+  python_files_analyzed: number;
+  total: number;
+  truncated: boolean;
+  findings: TaintFinding[];
+  advisory_sanitizers: Record<string, { context: string; note: string }>;
+  sanitizer_policy: string;
+}
+
+export interface FunctionSummary {
+  function_id: string;
+  path: string;
+  scope: string;
+  line: number;
+  parameters: string[];
+  return_sources: string[];
+  param_to_return: number[];
+  param_to_sinks: [number, string, string, number][];
+  advisory_sanitizers: string[];
+  is_recursive: boolean;
+}
+
+export interface CallResolution {
+  caller_id: string;
+  caller_path: string;
+  line: number;
+  callee_expr: string;
+  status: "resolved" | "ambiguous" | "unresolved" | string;
+  target_id?: string | null;
+  candidates: string[];
+}
+
+export interface InterprocDataFlowEdge {
+  kind: "arg_to_param" | "return_to_caller" | string;
+  caller_id: string;
+  callee_id: string;
+  line: number;
+  source: string;
+  target: string;
+  confidence: string;
+}
+
+export interface InterprocTaintFinding {
+  caller_id: string;
+  callee_id: string;
+  path: string;
+  line: number;
+  source_rule: string;
+  sink_context: string;
+  sink_rule: string;
+  status: string;
+  confidence: "medium" | "low" | string;
+  chain: string[];
+  advisory_notes: string[];
+  limitation: string;
+}
+
+export interface InterproceduralReport {
+  supported_languages: string[];
+  unsupported_languages: string[];
+  python_files_analyzed: number;
+  totals: {
+    summaries: number;
+    call_resolutions: number;
+    dataflow_edges: number;
+    taint_findings: number;
+    recursive_functions: number;
+  };
+  summaries: FunctionSummary[];
+  call_resolutions: CallResolution[];
+  dataflow_edges: InterprocDataFlowEdge[];
+  taint_findings: InterprocTaintFinding[];
+  recursive_functions: string[];
+  fixed_point_converged: boolean;
+  truncated: boolean;
+  limitations: string[];
+  persistence_note: string;
+}
+
+export interface RuntimeTraceEvent {
+  schema_version: string;
+  trace_id: string;
+  event_id: string;
+  event_type: string;
+  timestamp?: string | null;
+  repository_id?: string | null;
+  source_revision?: string | null;
+  file_path?: string | null;
+  file_sha256?: string | null;
+  function?: string | null;
+  line?: number | null;
+  column?: number | null;
+  callee?: string | null;
+}
+
+export interface TraceImportReport {
+  source_path: string;
+  validation_status: "valid" | "stale" | "incompatible" | "partial" | string;
+  stale: boolean;
+  incompatible: boolean;
+  malformed_lines: number;
+  rejected_events: number;
+  invalid_locations: number;
+  missing_files: string[];
+  unknown_event_types: string[];
+  warnings: string[];
+  note: string;
+  total_events: number;
+  truncated: boolean;
+  events: RuntimeTraceEvent[];
+}

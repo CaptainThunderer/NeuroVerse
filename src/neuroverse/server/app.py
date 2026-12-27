@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import inspect
 import logging
 import socket
 import sqlite3
+import tempfile
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -25,12 +27,20 @@ from neuroverse.errors import AuthorizationError, NeuroverseError
 from neuroverse.graph.builder import build_graph
 from neuroverse.health.summary import compute_health
 from neuroverse.intelligence.call_chains import analyze_call_chain
+from neuroverse.intelligence.dataflow import analyze_python_dataflow
 from neuroverse.intelligence.flow import discover_architecture_flows, find_component_paths
 from neuroverse.intelligence.impact import analyze_impact
+from neuroverse.intelligence.interprocedural import analyze_interprocedural
+from neuroverse.intelligence.runtime_trace import (
+    MAX_TRACE_BYTES,
+    _is_safe_rel_path,
+    import_runtime_trace,
+)
+from neuroverse.intelligence.taint import PARTIAL_SANITIZERS, analyze_python_taint
 from neuroverse.models.result import ScanResult
 from neuroverse.models.testing import TestFramework, TestIntelligence
 from neuroverse.reports import generate_json_report, generate_markdown_report
-from neuroverse.scanner.paths import resolve_root
+from neuroverse.scanner.paths import read_bytes_safe, resolve_root
 from neuroverse.scanner.pipeline import ScanProgress, scan_repository
 from neuroverse.server.auth import (
     generate_session_token,
@@ -89,6 +99,14 @@ class WatchRequest(BaseModel):
     path: str | None = None
 
 
+class TraceImportRequest(BaseModel):
+    trace_path: str | None = None
+    content: str | None = None
+    expected_repository: str | None = None
+    expected_revision: str | None = None
+    max_events: int = 5000
+
+
 class ServerState:
     def __init__(self, session_token: str, initial_repo: str | None = None) -> None:
         self.session_token = session_token
@@ -101,6 +119,9 @@ class ServerState:
         self.call_chain_cache: dict[tuple[int, str, str, int, bool], dict[str, Any]] = {}
         self.flow_cache: dict[tuple[int, int], dict[str, Any]] = {}
         self.path_cache: dict[tuple[int, str, str, str, int, int], dict[str, Any]] = {}
+        self.dataflow_cache: dict[tuple[int, int], dict[str, Any]] = {}
+        self.taint_cache: dict[tuple[int, int], dict[str, Any]] = {}
+        self.interproc_cache: dict[tuple[int, int], dict[str, Any]] = {}
         self.watcher: RepositoryWatcher | None = None
         self.ws_clients: set[WebSocket] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -113,6 +134,9 @@ class ServerState:
         self.call_chain_cache.clear()
         self.flow_cache.clear()
         self.path_cache.clear()
+        self.dataflow_cache.clear()
+        self.taint_cache.clear()
+        self.interproc_cache.clear()
 
     def store(self) -> HistoryStore | None:
         if self.repo_path is None:
@@ -452,6 +476,282 @@ def create_app(
         payload = report.model_dump(mode="json")
         state.path_cache[cache_key] = payload
         return payload
+
+    def _collect_python_sources(max_bytes_per_file: int = 1024 * 1024) -> dict[str, str]:
+        if state.latest_result is None or state.repo_path is None:
+            return {}
+        out: dict[str, str] = {}
+        for f in state.latest_result.files:
+            if f.skipped_reason is not None or f.language != "python":
+                continue
+            target = state.repo_path / f.path
+            try:
+                raw = read_bytes_safe(target, max_bytes_per_file)
+            except OSError:
+                continue
+            out[f.path] = raw.decode("utf-8", errors="replace")
+        return out
+
+    @app.get("/api/intelligence/dataflow", dependencies=[Depends(require_token)])
+    async def api_intelligence_dataflow(
+        limit: int = Query(default=200, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before running data-flow analysis."
+            )
+        cache_key = (state.scan_version, limit)
+        cached = state.dataflow_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        def _compute() -> dict[str, Any]:
+            assert state.latest_result is not None
+            py_sources = _collect_python_sources()
+            all_flows = []
+            for rel_path in sorted(py_sources):
+                all_flows.extend(analyze_python_dataflow(rel_path, py_sources[rel_path]))
+            other_langs = sorted(
+                {
+                    lang.language
+                    for lang in state.latest_result.languages
+                    if lang.language != "python"
+                }
+            )
+            truncated_fns = sum(1 for fl in all_flows if fl.truncated)
+            steps_total = sum(len(fl.steps) for fl in all_flows)
+            return {
+                "supported_languages": ["python"],
+                "unsupported_languages": other_langs,
+                "python_files_analyzed": len(py_sources),
+                "functions_total": len(all_flows),
+                "steps_total": steps_total,
+                "truncated_functions": truncated_fns,
+                "truncated": len(all_flows) > limit or truncated_fns > 0,
+                "functions": [dataclasses.asdict(fl) for fl in all_flows[:limit]],
+                "limitations": [
+                    (
+                        "Intraprocedural Python AST analysis only; "
+                        "other languages are not analyzed for data flow."
+                    ),
+                    (
+                        "Per-function flow step limit is bounded; "
+                        "inspect truncated flags for capped scopes."
+                    ),
+                ],
+            }
+
+        payload = await asyncio.to_thread(_compute)
+        state.dataflow_cache[cache_key] = payload
+        return payload
+
+    @app.get("/api/intelligence/taint", dependencies=[Depends(require_token)])
+    async def api_intelligence_taint(
+        limit: int = Query(default=500, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(status_code=404, detail="Run a scan before running taint analysis.")
+        cache_key = (state.scan_version, limit)
+        cached = state.taint_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        def _compute() -> dict[str, Any]:
+            assert state.latest_result is not None
+            py_sources = _collect_python_sources()
+            findings = []
+            for rel_path in sorted(py_sources):
+                findings.extend(analyze_python_taint(rel_path, py_sources[rel_path]))
+            other_langs = sorted(
+                {
+                    lang.language
+                    for lang in state.latest_result.languages
+                    if lang.language != "python"
+                }
+            )
+            return {
+                "supported_languages": ["python"],
+                "unsupported_languages": other_langs,
+                "python_files_analyzed": len(py_sources),
+                "total": len(findings),
+                "truncated": len(findings) > limit,
+                "findings": [dataclasses.asdict(f) for f in findings[:limit]],
+                "advisory_sanitizers": {
+                    name: {"context": ctx, "note": note}
+                    for name, (ctx, note) in PARTIAL_SANITIZERS.items()
+                },
+                "sanitizer_policy": (
+                    "All built-in sanitizers (html.escape, bleach.clean, shlex.quote, "
+                    "os.path.basename) are advisory-only and never unconditionally clear taint; "
+                    "matching findings remain visible with confidence='low'."
+                ),
+            }
+
+        payload = await asyncio.to_thread(_compute)
+        state.taint_cache[cache_key] = payload
+        return payload
+
+    @app.get("/api/intelligence/interproc", dependencies=[Depends(require_token)])
+    async def api_intelligence_interproc(
+        limit: int = Query(default=500, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before running interprocedural analysis."
+            )
+        cache_key = (state.scan_version, limit)
+        cached = state.interproc_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        def _compute() -> dict[str, Any]:
+            assert state.latest_result is not None
+            py_sources = _collect_python_sources()
+            rep = analyze_interprocedural(py_sources)
+            other_langs = sorted(
+                {
+                    lang.language
+                    for lang in state.latest_result.languages
+                    if lang.language != "python"
+                }
+            )
+            return {
+                "supported_languages": ["python"],
+                "unsupported_languages": other_langs,
+                "python_files_analyzed": len(py_sources),
+                "totals": {
+                    "summaries": len(rep.summaries),
+                    "call_resolutions": len(rep.call_resolutions),
+                    "dataflow_edges": len(rep.dataflow_edges),
+                    "taint_findings": len(rep.taint_findings),
+                    "recursive_functions": len(rep.recursive_functions),
+                },
+                "summaries": [dataclasses.asdict(s) for s in rep.summaries[:limit]],
+                "call_resolutions": [dataclasses.asdict(c) for c in rep.call_resolutions[:limit]],
+                "dataflow_edges": [dataclasses.asdict(e) for e in rep.dataflow_edges[:limit]],
+                "taint_findings": [dataclasses.asdict(f) for f in rep.taint_findings[:limit]],
+                "recursive_functions": list(rep.recursive_functions),
+                "fixed_point_converged": rep.fixed_point_converged,
+                "truncated": rep.truncated
+                or len(rep.summaries) > limit
+                or len(rep.call_resolutions) > limit
+                or len(rep.dataflow_edges) > limit
+                or len(rep.taint_findings) > limit,
+                "limitations": list(rep.limitations),
+                "persistence_note": (
+                    "Function summaries are computed on demand for the current scan; "
+                    "they are not persisted in SQLite."
+                ),
+            }
+
+        payload = await asyncio.to_thread(_compute)
+        state.interproc_cache[cache_key] = payload
+        return payload
+
+    @app.post("/api/intelligence/trace", dependencies=[Depends(require_token)])
+    async def api_intelligence_trace(req: TraceImportRequest) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before importing a runtime trace."
+            )
+        if not req.trace_path and req.content is None:
+            raise HTTPException(
+                status_code=400, detail="Provide either 'trace_path' or 'content' (JSONL)."
+            )
+        max_events = max(1, min(50_000, req.max_events))
+        expected_repo = (
+            req.expected_repository
+            if req.expected_repository is not None
+            else state.latest_result.repository.name
+        )
+        expected_rev = (
+            req.expected_revision
+            if req.expected_revision is not None
+            else (
+                state.latest_result.repository.git.commit
+                if state.latest_result.repository.git is not None
+                else None
+            )
+        )
+        repo_root = state.repo_path
+
+        def _import() -> dict[str, Any]:
+            if req.trace_path:
+                if not _is_safe_rel_path(req.trace_path):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="trace_path must be a safe repository-relative path.",
+                    )
+                resolved_repo = repo_root.resolve()
+                target = (repo_root / req.trace_path.replace("\\", "/")).resolve()
+                if resolved_repo not in target.parents and target != resolved_repo:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="trace_path resolves outside the repository root.",
+                    )
+                if not target.is_file():
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Trace file not found: {req.trace_path}",
+                    )
+                report = import_runtime_trace(
+                    target,
+                    expected_repository=expected_repo,
+                    expected_revision=expected_rev,
+                    repo_root=repo_root,
+                    max_events=max_events,
+                )
+                source_label = req.trace_path.replace("\\", "/")
+            else:
+                raw_text = req.content or ""
+                encoded = raw_text.encode("utf-8", errors="replace")
+                if len(encoded) > MAX_TRACE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Trace content exceeds max size limit ({MAX_TRACE_BYTES} bytes).",
+                    )
+                tmp_path: Path | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        mode="wb", suffix=".jsonl", delete=False
+                    ) as tmp:
+                        tmp.write(encoded)
+                        tmp_path = Path(tmp.name)
+                    report = import_runtime_trace(
+                        tmp_path,
+                        expected_repository=expected_repo,
+                        expected_revision=expected_rev,
+                        repo_root=repo_root,
+                        max_events=max_events,
+                    )
+                finally:
+                    if tmp_path is not None and tmp_path.exists():
+                        with suppress(OSError):
+                            tmp_path.unlink()
+                source_label = "<uploaded-jsonl>"
+
+            display_limit = 500
+            return {
+                "source_path": source_label,
+                "validation_status": report.validation_status,
+                "stale": report.stale,
+                "incompatible": report.incompatible,
+                "malformed_lines": report.malformed_lines,
+                "rejected_events": report.rejected_events,
+                "invalid_locations": report.invalid_locations,
+                "missing_files": list(report.missing_files),
+                "unknown_event_types": list(report.unknown_event_types),
+                "warnings": list(report.warnings),
+                "note": report.note,
+                "total_events": len(report.events),
+                "truncated": len(report.events) > display_limit,
+                "events": [e.model_dump(mode="json") for e in report.events[:display_limit]],
+            }
+
+        try:
+            return await asyncio.to_thread(_import)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/tests/run", dependencies=[Depends(require_token)])
     async def api_tests_run(req: TestRunRequest) -> dict[str, Any]:

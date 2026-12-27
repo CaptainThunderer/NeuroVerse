@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   Flame,
   Gauge,
@@ -15,18 +16,27 @@ import type {
   ArchitectureFlowReport,
   CallChainNode,
   CallChainReport,
+  DataFlowReport,
   GraphNode,
   ImpactReport,
+  InterproceduralReport,
   PathFinderReport,
   ScanResult,
   SourceTarget,
+  TaintReport,
 } from "../types/neuroverse";
 import type { NeuroverseClient } from "../api/client";
+import { DataFlowExplorer } from "./DataFlowExplorer";
 import { GlossaryTooltip } from "./GlossaryTooltip";
+import { RuntimeTraceViewer } from "./RuntimeTraceViewer";
+import { TaintExplorer } from "./TaintExplorer";
 
 export type IntelligenceTab =
   | "call_chains"
   | "flows"
+  | "dataflow"
+  | "taint"
+  | "traces"
   | "dead_code"
   | "cycles"
   | "complexity"
@@ -272,6 +282,75 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
   const [flowsLoading, setFlowsLoading] = useState(false);
   const [flowsError, setFlowsError] = useState<string | null>(null);
   const flowsFetchingRef = useRef(false);
+
+  // --- Milestone 6: Data Flow, Taint & Interprocedural state ---
+  const [dataflowReport, setDataflowReport] = useState<DataFlowReport | null>(null);
+  const [taintReport, setTaintReport] = useState<TaintReport | null>(null);
+  const [interprocReport, setInterprocReport] = useState<InterproceduralReport | null>(null);
+  const [m6Loading, setM6Loading] = useState(false);
+  const [m6Error, setM6Error] = useState<string | null>(null);
+  const m6FetchingRef = useRef(false);
+  const m6ScanAtRef = useRef(scan.scanned_at);
+
+  const loadDataflowAndInterproc = (force = false) => {
+    if (m6FetchingRef.current) return;
+    if (!force && dataflowReport && interprocReport) return;
+    const targetScanAt = scan.scanned_at;
+    m6ScanAtRef.current = targetScanAt;
+    m6FetchingRef.current = true;
+    setM6Loading(true);
+    setM6Error(null);
+    Promise.all([client.dataflow(), client.interproc()])
+      .then(([df, ip]) => {
+        if (m6ScanAtRef.current !== targetScanAt) return;
+        setDataflowReport(df);
+        setInterprocReport(ip);
+      })
+      .catch((err) => {
+        if (m6ScanAtRef.current !== targetScanAt) return;
+        setM6Error(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (m6ScanAtRef.current === targetScanAt) {
+          m6FetchingRef.current = false;
+          setM6Loading(false);
+        }
+      });
+  };
+
+  const loadTaintAndInterproc = (force = false) => {
+    if (m6FetchingRef.current) return;
+    if (!force && taintReport && interprocReport) return;
+    const targetScanAt = scan.scanned_at;
+    m6ScanAtRef.current = targetScanAt;
+    m6FetchingRef.current = true;
+    setM6Loading(true);
+    setM6Error(null);
+    Promise.all([client.taint(), client.interproc()])
+      .then(([tn, ip]) => {
+        if (m6ScanAtRef.current !== targetScanAt) return;
+        setTaintReport(tn);
+        setInterprocReport(ip);
+      })
+      .catch((err) => {
+        if (m6ScanAtRef.current !== targetScanAt) return;
+        setM6Error(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (m6ScanAtRef.current === targetScanAt) {
+          m6FetchingRef.current = false;
+          setM6Loading(false);
+        }
+      });
+  };
+
+  useEffect(() => {
+    if (activeTab === "dataflow") {
+      loadDataflowAndInterproc(false);
+    } else if (activeTab === "taint") {
+      loadTaintAndInterproc(false);
+    }
+  }, [activeTab, client, scan.scanned_at]);
   const [pathSource, setPathSource] = useState<string>(() => selectedNode?.id || flowSelectableNodes[0]?.id || "");
   const [pathTarget, setPathTarget] = useState<string>(() => flowSelectableNodes[1]?.id || flowSelectableNodes[0]?.id || "");
   const [pathDirection, setPathDirection] = useState<"directed" | "reverse" | "both">("directed");
@@ -377,6 +456,12 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
     setChainError(null);
     setFlowsReport(null);
     setFlowsError(null);
+    m6ScanAtRef.current = scan.scanned_at;
+    m6FetchingRef.current = false;
+    setDataflowReport(null);
+    setTaintReport(null);
+    setInterprocReport(null);
+    setM6Error(null);
     setPathReport(null);
     setPathError(null);
     setChainSearch("");
@@ -496,6 +581,24 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
       label: "Architecture Flows",
       glossaryTerm: "Call Chain",
       icon: <Layers className="w-3 h-3" />,
+    },
+    {
+      id: "dataflow",
+      label: "Data Flow",
+      glossaryTerm: "Call Chain",
+      icon: <GitBranch className="w-3 h-3" />,
+    },
+    {
+      id: "taint",
+      label: "Taint",
+      glossaryTerm: "Architecture Boundary",
+      icon: <ShieldAlert className="w-3 h-3" />,
+    },
+    {
+      id: "traces",
+      label: "Traces",
+      glossaryTerm: "Call Chain",
+      icon: <Activity className="w-3 h-3" />,
     },
     {
       id: "dead_code",
@@ -1599,6 +1702,32 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
               )}
             </section>
           </div>
+        )}
+
+        {activeTab === "dataflow" && (
+          <DataFlowExplorer
+            dataflow={dataflowReport}
+            interproc={interprocReport}
+            loading={m6Loading}
+            error={m6Error}
+            onRefresh={() => loadDataflowAndInterproc(true)}
+            onOpenSource={onOpenSource}
+          />
+        )}
+
+        {activeTab === "taint" && (
+          <TaintExplorer
+            taint={taintReport}
+            interproc={interprocReport}
+            loading={m6Loading}
+            error={m6Error}
+            onRefresh={() => loadTaintAndInterproc(true)}
+            onOpenSource={onOpenSource}
+          />
+        )}
+
+        {activeTab === "traces" && (
+          <RuntimeTraceViewer client={client} onOpenSource={onOpenSource} />
         )}
       </div>
     </aside>

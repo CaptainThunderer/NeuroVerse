@@ -1,12 +1,16 @@
 import type {
   ArchitectureFlowReport,
   CallChainReport,
+  DataFlowReport,
   ImpactReport,
+  InterproceduralReport,
   PathFinderReport,
   ScanResult,
   SnapshotSummary,
   SourceFileResponse,
   StaticAnalysisReport,
+  TaintReport,
+  TraceImportReport,
 } from "../types/neuroverse";
 
 export interface ConnectionInfo {
@@ -281,6 +285,50 @@ export class NeuroverseClient {
         }),
       },
       { timeoutMs: 15_000, ...opts }
+    );
+  }
+
+  dataflow(limit = 200, opts?: RequestOptions) {
+    return this.request<DataFlowReport>(
+      `/api/intelligence/dataflow?limit=${limit}`,
+      undefined,
+      { timeoutMs: 25_000, ...opts }
+    );
+  }
+
+  taint(limit = 500, opts?: RequestOptions) {
+    return this.request<TaintReport>(
+      `/api/intelligence/taint?limit=${limit}`,
+      undefined,
+      { timeoutMs: 25_000, ...opts }
+    );
+  }
+
+  interproc(limit = 500, opts?: RequestOptions) {
+    return this.request<InterproceduralReport>(
+      `/api/intelligence/interproc?limit=${limit}`,
+      undefined,
+      { timeoutMs: 30_000, ...opts }
+    );
+  }
+
+  importTrace(
+    payload: {
+      trace_path?: string;
+      content?: string;
+      expected_repository?: string;
+      expected_revision?: string;
+      max_events?: number;
+    },
+    opts?: RequestOptions
+  ) {
+    return this.request<TraceImportReport>(
+      "/api/intelligence/trace",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      { timeoutMs: 25_000, ...opts }
     );
   }
 

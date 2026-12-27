@@ -25,6 +25,11 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
   - Added `src/neuroverse/intelligence/interprocedural.py` (`FunctionSummary`, stable `path:scope` IDs, explicit import/alias call resolution, direct/mutual recursion detection, bounded fixed-point propagation).
   - Exposed `Project.analyze_interprocedural_dataflow()`, `Project.analyze_interprocedural_taint()`, and CLI `neuroverse interproc [path] [--json]`.
   - Bumped `ANALYZER_CACHE_VERSION` to `"2.2-interproc-v1"`.
+- **Visual Intelligence & Interactive Analysis (Milestone 6)**:
+  - Added authenticated, read-only, bounded server API endpoints in `src/neuroverse/server/app.py`: `GET /api/intelligence/dataflow`, `GET /api/intelligence/taint`, `GET /api/intelligence/interproc`, and `POST /api/intelligence/trace` (with scan-versioned caching and strict path-traversal rejection).
+  - Fixed return-expression sink detection (`return cursor.execute(q)`, `return render_template_string(x)`) in `src/neuroverse/intelligence/taint.py` and `src/neuroverse/intelligence/interprocedural.py` (alongside direct sink calls in assignments for interprocedural summaries) without duplicating expression-statement findings or weakening advisory-only sanitizer policy.
+  - Added interactive UI panels inside `IntelligenceDrawer`: `DataFlowExplorer.tsx` (intraprocedural SVG flow view + interprocedural atomic edge explorer, recursion badges, convergence/truncation warnings), `TaintExplorer.tsx` (advisory-only sanitizer policy banner, sink/confidence/scope filters), and `RuntimeTraceViewer.tsx` (offline JSONL import & chronological sequence view strictly separate from static analysis).
+  - Added `tests/evaluation/test_milestone6_api.py` covering missing/invalid auth tokens, no-scan `404`, zero-execution, advisory sanitizers, return-expression sinks, interprocedural recursion/convergence, oversized/malformed trace inputs, and path-traversal rejection.
 
 ## [2.1.0] - 2026-12-27
 

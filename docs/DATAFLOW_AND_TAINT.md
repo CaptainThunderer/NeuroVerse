@@ -25,3 +25,12 @@ No sanitizer unconditionally suppresses a finding because static AST analysis ca
 
 ## Interprocedural Analysis (Milestone 5)
 `src/neuroverse/intelligence/interprocedural.py` builds reusable `FunctionSummary` records keyed by stable `f"{path}:{scope}"` identities, resolves local and explicitly imported Python functions (leaving external/dynamic calls `unresolved`), supports positional and exact keyword argument bindings, detects direct & mutual recursion, and propagates parameter/return taint with bounded fixed-point iteration (`MAX_FIXED_POINT_ROUNDS = 6`, exposing `fixed_point_converged`). Summaries are computed on demand and are **not yet persisted** in SQLite (`ANALYZER_CACHE_VERSION = "2.2-interproc-v1"` handles cache compatibility invalidation only).
+
+## Visual Intelligence APIs & UI (Milestone 6)
+The local FastAPI server exposes authenticated, read-only, bounded endpoints (requiring `X-Neuroverse-Token` and an active scan):
+- `GET /api/intelligence/dataflow` — intraprocedural Python AST flows, `unsupported_languages`, and truncation flags.
+- `GET /api/intelligence/taint` — intraprocedural Python taint findings plus `advisory_sanitizers` and `sanitizer_policy`.
+- `GET /api/intelligence/interproc` — summaries, call resolutions, atomic `arg_to_param` / `return_to_caller` edges, taint findings, `recursive_functions`, `fixed_point_converged`, and `persistence_note`.
+- `POST /api/intelligence/trace` — safe offline JSONL trace import via validated repo-relative `trace_path` or bounded inline `content` (max 10 MB; never executes target code).
+
+These power the **Data Flow**, **Taint**, and **Traces** tabs inside `frontend/src/components/IntelligenceDrawer.tsx` (currently styled in NEUROVERSE's dark HUD theme; no light theme toggle exists). Direct sink calls are detected in both expression statements (`ast.Expr`) and return expressions (`ast.Return`) without duplicate reporting; interprocedural summaries also detect direct sink calls assigned via `ast.Assign`.

@@ -159,7 +159,9 @@ def analyze_python_taint(path: str, source: str) -> list[TaintFinding]:
                     _walk_stmts(stmt.orelse, True)
                 elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
                     _walk_stmts(stmt.body, True)
-                elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+                elif (isinstance(stmt, (ast.Expr, ast.Return))) and isinstance(
+                    stmt.value, ast.Call
+                ):
                     callee = _expr_label(stmt.value.func).removesuffix("(...)")
                     sink = _match_sink(callee)
                     if sink is None:

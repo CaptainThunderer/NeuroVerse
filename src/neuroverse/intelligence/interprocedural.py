@@ -280,6 +280,13 @@ def analyze_interprocedural(files_by_path: dict[str, str]) -> InterproceduralRep
 
                     if isinstance(stmt.value, ast.Call):
                         ce = _expr_label(stmt.value.func).removesuffix("(...)")
+                        sink = _match_sink(ce)
+                        if sink is not None:
+                            s_ctx, s_rule = sink
+                            for arg in stmt.value.args:
+                                for nm in _collect_names(arg):
+                                    for pidx in var_params.get(nm, ()):
+                                        param_sinks.add((pidx, s_ctx, s_rule, stmt.lineno))
                         _st, tgt, _c = _resolve_call_target(
                             ce, rel, import_maps[rel], local_funcs, all_ids
                         )
@@ -316,6 +323,13 @@ def analyze_interprocedural(files_by_path: dict[str, str]) -> InterproceduralRep
                         ret_params.update(var_params.get(nm, ()))
                     if isinstance(stmt.value, ast.Call):
                         ce = _expr_label(stmt.value.func).removesuffix("(...)")
+                        sink = _match_sink(ce)
+                        if sink is not None:
+                            s_ctx, s_rule = sink
+                            for arg in stmt.value.args:
+                                for nm in _collect_names(arg):
+                                    for pidx in var_params.get(nm, ()):
+                                        param_sinks.add((pidx, s_ctx, s_rule, stmt.lineno))
                         _st, tgt, _c = _resolve_call_target(
                             ce, rel, import_maps[rel], local_funcs, all_ids
                         )
