@@ -22,12 +22,40 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from neuroverse._version import __version__
+from neuroverse.analyzers.api_specs import (
+    ApiSpecOperation,
+    match_graphql_to_symbols,
+    match_openapi_to_routes,
+    match_proto_to_symbols,
+    parse_graphql_sdl,
+    parse_openapi_json,
+    parse_proto_services,
+)
+from neuroverse.analyzers.lockfiles import (
+    LockfilePackage,
+    parse_cargo_lock,
+    parse_composer_lock,
+    parse_gemfile_lock,
+    parse_go_sum,
+    parse_package_lock_json,
+    parse_package_resolved,
+    parse_packages_lock_json,
+    parse_pnpm_lock_yaml,
+    parse_python_toml_lock,
+    parse_yarn_lock,
+    reconcile_manifest_and_lockfiles,
+)
 from neuroverse.config import ScanConfig
 from neuroverse.errors import AuthorizationError, NeuroverseError
 from neuroverse.graph.builder import build_graph
 from neuroverse.health.summary import compute_health
 from neuroverse.intelligence.call_chains import analyze_call_chain
+from neuroverse.intelligence.coverage_import import (
+    import_coverage_py_json,
+    import_lcov,
+)
 from neuroverse.intelligence.dataflow import analyze_python_dataflow
+from neuroverse.intelligence.diff_impact import get_git_changed_files
 from neuroverse.intelligence.flow import discover_architecture_flows, find_component_paths
 from neuroverse.intelligence.impact import analyze_impact
 from neuroverse.intelligence.interprocedural import analyze_interprocedural
@@ -107,6 +135,12 @@ class TraceImportRequest(BaseModel):
     max_events: int = 5000
 
 
+class CoverageImportRequest(BaseModel):
+    coverage_path: str | None = None
+    content: str | None = None
+    format: str | None = None  # "coverage_py_json" | "lcov" | None (auto)
+
+
 class ServerState:
     def __init__(self, session_token: str, initial_repo: str | None = None) -> None:
         self.session_token = session_token
@@ -122,6 +156,8 @@ class ServerState:
         self.dataflow_cache: dict[tuple[int, int], dict[str, Any]] = {}
         self.taint_cache: dict[tuple[int, int], dict[str, Any]] = {}
         self.interproc_cache: dict[tuple[int, int], dict[str, Any]] = {}
+        self.deps_cache: dict[int, dict[str, Any]] = {}
+        self.api_specs_cache: dict[int, dict[str, Any]] = {}
         self.watcher: RepositoryWatcher | None = None
         self.ws_clients: set[WebSocket] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -137,6 +173,8 @@ class ServerState:
         self.dataflow_cache.clear()
         self.taint_cache.clear()
         self.interproc_cache.clear()
+        self.deps_cache.clear()
+        self.api_specs_cache.clear()
 
     def store(self) -> HistoryStore | None:
         if self.repo_path is None:
@@ -752,6 +790,359 @@ def create_app(
             return await asyncio.to_thread(_import)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/intelligence/dependencies", dependencies=[Depends(require_token)])
+    async def api_intelligence_dependencies(
+        limit: int = Query(default=500, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before inspecting dependencies."
+            )
+        cached = state.deps_cache.get(state.scan_version)
+        if cached is not None:
+            return cached
+
+        result = state.latest_result
+        repo_root = state.repo_path
+
+        def _compute() -> dict[str, Any]:
+            parsers = {
+                "go.sum": parse_go_sum,
+                "cargo.lock": parse_cargo_lock,
+                "composer.lock": parse_composer_lock,
+                "gemfile.lock": parse_gemfile_lock,
+                "packages.lock.json": parse_packages_lock_json,
+                "package.resolved": parse_package_resolved,
+                "package-lock.json": parse_package_lock_json,
+                "pnpm-lock.yaml": parse_pnpm_lock_yaml,
+                "yarn.lock": parse_yarn_lock,
+                "poetry.lock": parse_python_toml_lock,
+                "uv.lock": parse_python_toml_lock,
+                "pdm.lock": parse_python_toml_lock,
+            }
+            locked_pkgs: list[LockfilePackage] = []
+            warnings_out: list[dict[str, Any]] = []
+            lockfiles_seen: list[str] = []
+            for f in result.files:
+                if f.skipped_reason is not None:
+                    continue
+                name = Path(f.path).name.lower()
+                parser = parsers.get(name)
+                if parser is None:
+                    continue
+                try:
+                    text = read_bytes_safe(repo_root / f.path, 5 * 1024 * 1024).decode(
+                        "utf-8", errors="replace"
+                    )
+                except OSError:
+                    continue
+                lockfiles_seen.append(f.path)
+                parsed_lock = parser(text, f.path)
+                locked_pkgs.extend(parsed_lock.packages)
+                for w in parsed_lock.warnings:
+                    warnings_out.append(w.model_dump(mode="json"))
+
+            reconciled = reconcile_manifest_and_lockfiles(result.dependencies, locked_pkgs)
+            declares_edges = sum(1 for e in result.graph.edges if e.kind.value == "declares")
+            locks_edges = sum(1 for e in result.graph.edges if e.kind.value == "locks")
+            ecosystems = sorted(
+                {d.ecosystem.value for d in result.dependencies}
+                | {p.ecosystem.value for p in locked_pkgs}
+            )
+            status_counts: dict[str, int] = {}
+            for rec in reconciled:
+                status_counts[rec.status] = status_counts.get(rec.status, 0) + 1
+
+            return {
+                "ecosystems": ecosystems,
+                "lockfiles_discovered": lockfiles_seen,
+                "totals": {
+                    "declared": len(result.dependencies),
+                    "locked": len(locked_pkgs),
+                    "reconciled": len(reconciled),
+                    "declares_edges": declares_edges,
+                    "locks_edges": locks_edges,
+                },
+                "status_counts": status_counts,
+                "declared": [
+                    {
+                        "name": d.name,
+                        "normalized_name": d.normalized_name,
+                        "ecosystem": d.ecosystem.value,
+                        "version_spec": d.version_spec,
+                        "scope": d.scope.value,
+                        "source_path": d.source_path,
+                        "line": d.line,
+                    }
+                    for d in result.dependencies[:limit]
+                ],
+                "locked": [
+                    {
+                        "name": p.name,
+                        "version": p.version,
+                        "ecosystem": p.ecosystem.value,
+                        "scope": p.scope.value,
+                        "source_path": p.source_path,
+                        "line": p.line,
+                    }
+                    for p in locked_pkgs[:limit]
+                ],
+                "reconciled": [dataclasses.asdict(r) for r in reconciled[:limit]],
+                "truncated": (
+                    len(result.dependencies) > limit
+                    or len(locked_pkgs) > limit
+                    or len(reconciled) > limit
+                ),
+                "warnings": warnings_out,
+                "note": (
+                    "Presence in a manifest or lockfile does not prove application code imports "
+                    "the package. DECLARES and LOCKS relationships are kept distinct."
+                ),
+            }
+
+        payload = await asyncio.to_thread(_compute)
+        if limit == 500:
+            state.deps_cache[state.scan_version] = payload
+        return payload
+
+    @app.get("/api/intelligence/diff-impact", dependencies=[Depends(require_token)])
+    async def api_intelligence_diff_impact(
+        rev_range: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(status_code=404, detail="Run a scan before analyzing diff impact.")
+        if rev_range and rev_range.startswith("-"):
+            raise HTTPException(status_code=400, detail=f"Invalid Git revision range: {rev_range}")
+
+        result = state.latest_result
+        repo_root = state.repo_path
+
+        def _compute() -> dict[str, Any]:
+            try:
+                changed = get_git_changed_files(repo_root, rev_range=rev_range or None)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            reports = []
+            for rel in changed[:50]:
+                rep = analyze_impact(result, rel)
+                reports.append(
+                    {
+                        "changed_file": rel,
+                        **rep.model_dump(mode="json"),
+                    }
+                )
+            return {
+                "rev_range": rev_range or None,
+                "changed_files": changed,
+                "analyzed_count": len(reports),
+                "truncated": len(changed) > 50,
+                "reports": reports,
+                "note": (
+                    "Read-only Git diff and static impact estimate only. Statically affected "
+                    "components are not proven to fail at runtime."
+                ),
+            }
+
+        return await asyncio.to_thread(_compute)
+
+    @app.post("/api/intelligence/coverage", dependencies=[Depends(require_token)])
+    async def api_intelligence_coverage(req: CoverageImportRequest) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before importing coverage data."
+            )
+        if not req.coverage_path and req.content is None:
+            raise HTTPException(
+                status_code=400, detail="Provide either 'coverage_path' or 'content'."
+            )
+        repo_root = state.repo_path
+
+        def _import() -> dict[str, Any]:
+            tmp_path: Path | None = None
+            try:
+                if req.coverage_path:
+                    if not _is_safe_rel_path(req.coverage_path):
+                        raise HTTPException(
+                            status_code=400,
+                            detail="coverage_path must be a safe repository-relative path.",
+                        )
+                    resolved_repo = repo_root.resolve()
+                    target = (repo_root / req.coverage_path.replace("\\", "/")).resolve()
+                    if resolved_repo not in target.parents and target != resolved_repo:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="coverage_path resolves outside the repository root.",
+                        )
+                    if not target.is_file():
+                        raise HTTPException(
+                            status_code=404,
+                            detail=f"Coverage file not found: {req.coverage_path}",
+                        )
+                    fmt = req.format or (
+                        "coverage_py_json" if target.suffix.lower() == ".json" else "lcov"
+                    )
+                    snap = (
+                        import_coverage_py_json(target)
+                        if fmt == "coverage_py_json"
+                        else import_lcov(target)
+                    )
+                    source_label = req.coverage_path.replace("\\", "/")
+                else:
+                    encoded = (req.content or "").encode("utf-8", errors="replace")
+                    if len(encoded) > MAX_TRACE_BYTES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=(
+                                "Coverage content exceeds max size limit "
+                                f"({MAX_TRACE_BYTES} bytes)."
+                            ),
+                        )
+                    chosen_fmt = req.format
+                    if chosen_fmt not in ("coverage_py_json", "lcov"):
+                        stripped = (req.content or "").lstrip()
+                        chosen_fmt = "coverage_py_json" if stripped.startswith("{") else "lcov"
+                    suffix = ".json" if chosen_fmt == "coverage_py_json" else ".info"
+                    with tempfile.NamedTemporaryFile(mode="wb", suffix=suffix, delete=False) as tmp:
+                        tmp.write(encoded)
+                        tmp_path = Path(tmp.name)
+                    snap = (
+                        import_coverage_py_json(tmp_path)
+                        if chosen_fmt == "coverage_py_json"
+                        else import_lcov(tmp_path)
+                    )
+                    source_label = "<uploaded-coverage>"
+            except (ValueError, Exception) as exc:
+                if isinstance(exc, HTTPException):
+                    raise
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid coverage report: {exc}"
+                ) from exc
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    with suppress(OSError):
+                        tmp_path.unlink()
+
+            all_files = sorted(set(snap.covered_lines) | set(snap.uncovered_lines))
+            files_out = []
+            total_cov = 0
+            total_uncov = 0
+            for fp in all_files[:300]:
+                cov = sorted(snap.covered_lines.get(fp, set()))
+                uncov = sorted(snap.uncovered_lines.get(fp, set()))
+                total_cov += len(cov)
+                total_uncov += len(uncov)
+                denom = len(cov) + len(uncov)
+                files_out.append(
+                    {
+                        "path": fp,
+                        "covered_count": len(cov),
+                        "uncovered_count": len(uncov),
+                        "coverage_percent": round((len(cov) / denom) * 100, 1) if denom else None,
+                        "covered_lines": cov[:200],
+                        "uncovered_lines": uncov[:200],
+                    }
+                )
+            overall_denom = total_cov + total_uncov
+            return {
+                "source_path": source_label,
+                "format": snap.format,
+                "imported_at": snap.imported_at,
+                "files_count": len(all_files),
+                "truncated": len(all_files) > 300,
+                "covered_total": total_cov,
+                "uncovered_total": total_uncov,
+                "coverage_percent": (
+                    round((total_cov / overall_denom) * 100, 1) if overall_denom else None
+                ),
+                "files": files_out,
+                "note": snap.note,
+            }
+
+        return await asyncio.to_thread(_import)
+
+    @app.get("/api/intelligence/api-specs", dependencies=[Depends(require_token)])
+    async def api_intelligence_api_specs(
+        limit: int = Query(default=500, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before inspecting API specifications."
+            )
+        cached = state.api_specs_cache.get(state.scan_version)
+        if cached is not None and limit == 500:
+            return cached
+
+        result = state.latest_result
+        repo_root = state.repo_path
+
+        def _compute() -> dict[str, Any]:
+            ops: list[ApiSpecOperation] = []
+            spec_files: list[str] = []
+            for f in result.files:
+                if f.skipped_reason is not None:
+                    continue
+                low = f.path.lower()
+                if not low.endswith((".json", ".graphql", ".gql", ".proto")):
+                    continue
+                try:
+                    text = read_bytes_safe(repo_root / f.path, 5 * 1024 * 1024).decode(
+                        "utf-8", errors="replace"
+                    )
+                except OSError:
+                    continue
+                parsed_ops: list[ApiSpecOperation] = []
+                if low.endswith(".json"):
+                    parsed_ops = parse_openapi_json(text, f.path)
+                elif low.endswith((".graphql", ".gql")):
+                    parsed_ops = parse_graphql_sdl(text, f.path)
+                elif low.endswith(".proto"):
+                    parsed_ops = parse_proto_services(text, f.path)
+                if parsed_ops:
+                    spec_files.append(f.path)
+                    ops.extend(parsed_ops)
+
+            routes = [
+                (r.id, r.method, r.normalized_path, r.file, r.line) for r in result.api.routes
+            ]
+            symbols = [
+                (sym.name, sym.parent, mod.path, sym.line)
+                for mod in result.modules
+                for sym in mod.symbols
+            ]
+            matches = (
+                match_openapi_to_routes(ops, routes)
+                + match_graphql_to_symbols(ops, symbols)
+                + match_proto_to_symbols(ops, symbols)
+            )
+            format_counts: dict[str, int] = {}
+            for op in ops:
+                format_counts[op.spec_format] = format_counts.get(op.spec_format, 0) + 1
+            status_counts: dict[str, int] = {}
+            for m in matches:
+                status_counts[m.status] = status_counts.get(m.status, 0) + 1
+
+            return {
+                "spec_files": spec_files,
+                "totals": {
+                    "operations": len(ops),
+                    "matches": len(matches),
+                },
+                "format_counts": format_counts,
+                "status_counts": status_counts,
+                "operations": [dataclasses.asdict(o) for o in ops[:limit]],
+                "matches": [dataclasses.asdict(m) for m in matches[:limit]],
+                "truncated": len(ops) > limit or len(matches) > limit,
+                "note": (
+                    "Structural specification matches only; similar names alone never establish "
+                    "a confirmed runtime implementation."
+                ),
+            }
+
+        payload = await asyncio.to_thread(_compute)
+        if limit == 500:
+            state.api_specs_cache[state.scan_version] = payload
+        return payload
 
     @app.post("/api/tests/run", dependencies=[Depends(require_token)])
     async def api_tests_run(req: TestRunRequest) -> dict[str, Any]:

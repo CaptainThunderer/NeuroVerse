@@ -14,10 +14,12 @@ import {
   FolderOpen,
   Globe,
   Layers,
+  Moon,
   Play,
   RotateCcw,
   Search,
   Sparkles,
+  Sun,
   X,
 } from "lucide-react";
 import { ApiError, NeuroverseClient, resolveConnection } from "./api/client";
@@ -88,6 +90,23 @@ export function App() {
   const [levelHelpOpen, setLevelHelpOpen] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [glossaryTermId, setGlossaryTermId] = useState<string | null>(null);
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    try {
+      const saved = window.localStorage.getItem("neuroverse_theme");
+      return saved === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      window.localStorage.setItem("neuroverse_theme", theme);
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [theme]);
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
   const [resetCameraSignal, setResetCameraSignal] = useState(0);
 
@@ -974,6 +993,21 @@ export function App() {
             >
               <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
               Glossary
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+              className="px-2 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs flex items-center gap-1 shrink-0"
+              title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            >
+              {theme === "dark" ? (
+                <Sun className="w-3.5 h-3.5 text-amber-300" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-cyan-400" />
+              )}
+              <span className="hidden sm:inline">{theme === "dark" ? "Light" : "Dark"}</span>
             </button>
           </div>
 

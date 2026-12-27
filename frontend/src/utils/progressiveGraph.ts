@@ -43,6 +43,7 @@ const EDGE_KIND_LABELS: Record<string, { singular: string; plural: string }> = {
   references: { singular: "ref", plural: "refs" },
   inherits: { singular: "inheritance", plural: "inheritances" },
   implements: { singular: "impl", plural: "impls" },
+  locks: { singular: "lock", plural: "locks" },
   depends_on: { singular: "dep", plural: "deps" },
   declares: { singular: "decl", plural: "decls" },
 };

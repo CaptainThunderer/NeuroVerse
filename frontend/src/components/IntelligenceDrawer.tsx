@@ -2,10 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  FileCheck2,
   Flame,
   Gauge,
   GitBranch,
+  GitCommitHorizontal,
+  Globe,
   Layers,
+  Package,
   RefreshCw,
   ShieldAlert,
   Sparkles,
@@ -13,10 +17,13 @@ import {
   X,
 } from "lucide-react";
 import type {
+  ApiSpecsReport,
   ArchitectureFlowReport,
   CallChainNode,
   CallChainReport,
   DataFlowReport,
+  DependenciesReport,
+  DiffImpactReport,
   GraphNode,
   ImpactReport,
   InterproceduralReport,
@@ -26,7 +33,11 @@ import type {
   TaintReport,
 } from "../types/neuroverse";
 import type { NeuroverseClient } from "../api/client";
+import { ApiSpecsWorkspace } from "./ApiSpecsWorkspace";
+import { CoverageWorkspace } from "./CoverageWorkspace";
 import { DataFlowExplorer } from "./DataFlowExplorer";
+import { DependenciesWorkspace } from "./DependenciesWorkspace";
+import { DiffImpactWorkspace } from "./DiffImpactWorkspace";
 import { GlossaryTooltip } from "./GlossaryTooltip";
 import { RuntimeTraceViewer } from "./RuntimeTraceViewer";
 import { TaintExplorer } from "./TaintExplorer";
@@ -34,6 +45,10 @@ import { TaintExplorer } from "./TaintExplorer";
 export type IntelligenceTab =
   | "call_chains"
   | "flows"
+  | "dependencies"
+  | "diff_impact"
+  | "coverage"
+  | "api_specs"
   | "dataflow"
   | "taint"
   | "traces"
@@ -349,8 +364,90 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
       loadDataflowAndInterproc(false);
     } else if (activeTab === "taint") {
       loadTaintAndInterproc(false);
+    } else if (activeTab === "dependencies") {
+      loadDeps(false);
+    } else if (activeTab === "diff_impact") {
+      if (!diffImpactReport && !diffImpactLoading) loadDiffImpact();
+    } else if (activeTab === "api_specs") {
+      loadApiSpecs(false);
     }
   }, [activeTab, client, scan.scanned_at]);
+
+  // --- Milestone 7: Dependencies, Diff Impact, API Specs state ---
+  const [depsReport, setDepsReport] = useState<DependenciesReport | null>(null);
+  const [depsLoading, setDepsLoading] = useState(false);
+  const [depsError, setDepsError] = useState<string | null>(null);
+
+  const [diffImpactReport, setDiffImpactReport] = useState<DiffImpactReport | null>(null);
+  const [diffImpactLoading, setDiffImpactLoading] = useState(false);
+  const [diffImpactError, setDiffImpactError] = useState<string | null>(null);
+
+  const [apiSpecsReport, setApiSpecsReport] = useState<ApiSpecsReport | null>(null);
+  const [apiSpecsLoading, setApiSpecsLoading] = useState(false);
+  const [apiSpecsError, setApiSpecsError] = useState<string | null>(null);
+
+  const loadDeps = (force = false) => {
+    if (depsLoading || (!force && depsReport)) return;
+    const targetScanAt = scan.scanned_at;
+    m6ScanAtRef.current = targetScanAt;
+    setDepsLoading(true);
+    setDepsError(null);
+    client
+      .dependencies()
+      .then((res) => {
+        if (m6ScanAtRef.current === targetScanAt) setDepsReport(res);
+      })
+      .catch((err) => {
+        if (m6ScanAtRef.current === targetScanAt) {
+          setDepsError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (m6ScanAtRef.current === targetScanAt) setDepsLoading(false);
+      });
+  };
+
+  const loadDiffImpact = (revRange?: string) => {
+    if (diffImpactLoading) return;
+    const targetScanAt = scan.scanned_at;
+    m6ScanAtRef.current = targetScanAt;
+    setDiffImpactLoading(true);
+    setDiffImpactError(null);
+    client
+      .diffImpact(revRange)
+      .then((res) => {
+        if (m6ScanAtRef.current === targetScanAt) setDiffImpactReport(res);
+      })
+      .catch((err) => {
+        if (m6ScanAtRef.current === targetScanAt) {
+          setDiffImpactError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (m6ScanAtRef.current === targetScanAt) setDiffImpactLoading(false);
+      });
+  };
+
+  const loadApiSpecs = (force = false) => {
+    if (apiSpecsLoading || (!force && apiSpecsReport)) return;
+    const targetScanAt = scan.scanned_at;
+    m6ScanAtRef.current = targetScanAt;
+    setApiSpecsLoading(true);
+    setApiSpecsError(null);
+    client
+      .apiSpecs()
+      .then((res) => {
+        if (m6ScanAtRef.current === targetScanAt) setApiSpecsReport(res);
+      })
+      .catch((err) => {
+        if (m6ScanAtRef.current === targetScanAt) {
+          setApiSpecsError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (m6ScanAtRef.current === targetScanAt) setApiSpecsLoading(false);
+      });
+  };
   const [pathSource, setPathSource] = useState<string>(() => selectedNode?.id || flowSelectableNodes[0]?.id || "");
   const [pathTarget, setPathTarget] = useState<string>(() => flowSelectableNodes[1]?.id || flowSelectableNodes[0]?.id || "");
   const [pathDirection, setPathDirection] = useState<"directed" | "reverse" | "both">("directed");
@@ -462,6 +559,12 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
     setTaintReport(null);
     setInterprocReport(null);
     setM6Error(null);
+    setDepsReport(null);
+    setDepsError(null);
+    setDiffImpactReport(null);
+    setDiffImpactError(null);
+    setApiSpecsReport(null);
+    setApiSpecsError(null);
     setPathReport(null);
     setPathError(null);
     setChainSearch("");
@@ -581,6 +684,30 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
       label: "Architecture Flows",
       glossaryTerm: "Call Chain",
       icon: <Layers className="w-3 h-3" />,
+    },
+    {
+      id: "dependencies",
+      label: "Dependencies",
+      glossaryTerm: "Impact",
+      icon: <Package className="w-3 h-3" />,
+    },
+    {
+      id: "diff_impact",
+      label: "Diff Impact",
+      glossaryTerm: "Impact",
+      icon: <GitCommitHorizontal className="w-3 h-3" />,
+    },
+    {
+      id: "coverage",
+      label: "Coverage",
+      glossaryTerm: "Hotspot",
+      icon: <FileCheck2 className="w-3 h-3" />,
+    },
+    {
+      id: "api_specs",
+      label: "API Specs",
+      glossaryTerm: "Architecture Boundary",
+      icon: <Globe className="w-3 h-3" />,
     },
     {
       id: "dataflow",
@@ -1702,6 +1829,40 @@ export const IntelligenceDrawer: React.FC<IntelligenceDrawerProps> = ({
               )}
             </section>
           </div>
+        )}
+
+        {activeTab === "dependencies" && (
+          <DependenciesWorkspace
+            report={depsReport}
+            loading={depsLoading}
+            error={depsError}
+            onRefresh={() => loadDeps(true)}
+            onOpenSource={onOpenSource}
+          />
+        )}
+
+        {activeTab === "diff_impact" && (
+          <DiffImpactWorkspace
+            report={diffImpactReport}
+            loading={diffImpactLoading}
+            error={diffImpactError}
+            onRun={loadDiffImpact}
+            onOpenSource={onOpenSource}
+          />
+        )}
+
+        {activeTab === "coverage" && (
+          <CoverageWorkspace client={client} onOpenSource={onOpenSource} />
+        )}
+
+        {activeTab === "api_specs" && (
+          <ApiSpecsWorkspace
+            report={apiSpecsReport}
+            loading={apiSpecsLoading}
+            error={apiSpecsError}
+            onRefresh={() => loadApiSpecs(true)}
+            onOpenSource={onOpenSource}
+          />
         )}
 
         {activeTab === "dataflow" && (

@@ -1,7 +1,11 @@
 import type {
+  ApiSpecsReport,
   ArchitectureFlowReport,
   CallChainReport,
+  CoverageReport,
   DataFlowReport,
+  DependenciesReport,
+  DiffImpactReport,
   ImpactReport,
   InterproceduralReport,
   PathFinderReport,
@@ -328,6 +332,48 @@ export class NeuroverseClient {
         method: "POST",
         body: JSON.stringify(payload),
       },
+      { timeoutMs: 25_000, ...opts }
+    );
+  }
+
+  dependencies(limit = 500, opts?: RequestOptions) {
+    return this.request<DependenciesReport>(
+      `/api/intelligence/dependencies?limit=${limit}`,
+      undefined,
+      { timeoutMs: 25_000, ...opts }
+    );
+  }
+
+  diffImpact(revRange?: string, opts?: RequestOptions) {
+    const qs = revRange ? `?rev_range=${encodeURIComponent(revRange)}` : "";
+    return this.request<DiffImpactReport>(`/api/intelligence/diff-impact${qs}`, undefined, {
+      timeoutMs: 25_000,
+      ...opts,
+    });
+  }
+
+  importCoverage(
+    payload: {
+      coverage_path?: string;
+      content?: string;
+      format?: "coverage_py_json" | "lcov";
+    },
+    opts?: RequestOptions
+  ) {
+    return this.request<CoverageReport>(
+      "/api/intelligence/coverage",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      { timeoutMs: 25_000, ...opts }
+    );
+  }
+
+  apiSpecs(limit = 500, opts?: RequestOptions) {
+    return this.request<ApiSpecsReport>(
+      `/api/intelligence/api-specs?limit=${limit}`,
+      undefined,
       { timeoutMs: 25_000, ...opts }
     );
   }

@@ -650,3 +650,122 @@ export interface TraceImportReport {
   truncated: boolean;
   events: RuntimeTraceEvent[];
 }
+
+// --- Milestone 7: Dependencies, Diff Impact, Coverage & API Specs ---
+
+export interface ManifestDependencyEntry {
+  name: string;
+  normalized_name: string;
+  ecosystem: string;
+  version_spec?: string | null;
+  scope: string;
+  source_path: string;
+  line?: number | null;
+}
+
+export interface LockfilePackageEntry {
+  name: string;
+  version: string;
+  ecosystem: string;
+  scope: string;
+  source_path: string;
+  line?: number | null;
+}
+
+export interface ReconciledDependencyEntry {
+  name: string;
+  ecosystem: string;
+  relationship: "direct" | "transitive" | string;
+  scope: string;
+  declared_spec?: string | null;
+  locked_version?: string | null;
+  manifest_path?: string | null;
+  lockfile_path?: string | null;
+  status: "locked" | "conflict" | "declared_only" | "transitive" | string;
+}
+
+export interface DependenciesReport {
+  ecosystems: string[];
+  lockfiles_discovered: string[];
+  totals: {
+    declared: number;
+    locked: number;
+    reconciled: number;
+    declares_edges: number;
+    locks_edges: number;
+  };
+  status_counts: Record<string, number>;
+  declared: ManifestDependencyEntry[];
+  locked: LockfilePackageEntry[];
+  reconciled: ReconciledDependencyEntry[];
+  truncated: boolean;
+  warnings: { code: string; message: string; path?: string | null }[];
+  note: string;
+}
+
+export interface DiffImpactEntry extends ImpactReport {
+  changed_file: string;
+}
+
+export interface DiffImpactReport {
+  rev_range?: string | null;
+  changed_files: string[];
+  analyzed_count: number;
+  truncated: boolean;
+  reports: DiffImpactEntry[];
+  note: string;
+}
+
+export interface CoverageFileEntry {
+  path: string;
+  covered_count: number;
+  uncovered_count: number;
+  coverage_percent?: number | null;
+  covered_lines: number[];
+  uncovered_lines: number[];
+}
+
+export interface CoverageReport {
+  source_path: string;
+  format: string;
+  imported_at: string;
+  files_count: number;
+  truncated: boolean;
+  covered_total: number;
+  uncovered_total: number;
+  coverage_percent?: number | null;
+  files: CoverageFileEntry[];
+  note: string;
+}
+
+export interface ApiSpecOperationEntry {
+  spec_format: "openapi" | "graphql" | "proto" | string;
+  kind: string;
+  name: string;
+  source_path: string;
+  line?: number | null;
+}
+
+export interface ApiSpecMatchEntry {
+  spec_format: string;
+  spec_path: string;
+  method: string;
+  path: string;
+  status: string;
+  route_file?: string | null;
+  route_line?: number | null;
+}
+
+export interface ApiSpecsReport {
+  spec_files: string[];
+  totals: {
+    operations: number;
+    matches: number;
+  };
+  format_counts: Record<string, number>;
+  status_counts: Record<string, number>;
+  operations: ApiSpecOperationEntry[];
+  matches: ApiSpecMatchEntry[];
+  truncated: boolean;
+  note: string;
+}

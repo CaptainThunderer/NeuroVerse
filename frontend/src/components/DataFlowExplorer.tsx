@@ -366,6 +366,12 @@ export const DataFlowExplorer: React.FC<DataFlowExplorerProps> = ({
               </option>
             ))}
           </select>
+          {filteredFunctions.length > 200 && (
+            <div className="text-[9.5px] text-amber-300/90">
+              Showing first 200 of {filteredFunctions.length} matching functions. Use the filter
+              box above to narrow results.
+            </div>
+          )}
 
           {activeFn && (
             <div className="space-y-2">
