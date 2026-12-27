@@ -501,6 +501,7 @@ export interface DataFlowStep {
 
 export interface FunctionDataFlow {
   path: string;
+  language?: string;
   scope: string;
   line: number;
   parameters: string[];
@@ -513,6 +514,7 @@ export interface DataFlowReport {
   supported_languages: string[];
   unsupported_languages: string[];
   python_files_analyzed: number;
+  jsts_files_analyzed?: number;
   functions_total: number;
   steps_total: number;
   truncated_functions: number;
@@ -523,6 +525,7 @@ export interface DataFlowReport {
 
 export interface TaintFinding {
   path: string;
+  language?: string;
   scope: string;
   source_rule: string;
   source_line: number;
@@ -541,6 +544,7 @@ export interface TaintReport {
   supported_languages: string[];
   unsupported_languages: string[];
   python_files_analyzed: number;
+  jsts_files_analyzed?: number;
   total: number;
   truncated: boolean;
   findings: TaintFinding[];

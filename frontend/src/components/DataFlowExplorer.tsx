@@ -214,9 +214,9 @@ export const DataFlowExplorer: React.FC<DataFlowExplorerProps> = ({
       {/* Scope / limitations banner */}
       <div className="p-2 rounded-lg bg-slate-900/70 border border-slate-800 text-[10px] text-slate-300 space-y-1">
         <div className="flex items-center justify-between">
-          <span className="font-semibold text-cyan-300">Python AST Only</span>
+          <span className="font-semibold text-cyan-300">Python AST &amp; JS/TS Tree-sitter</span>
           <span className="text-slate-400">
-            {dataflow?.python_files_analyzed ?? 0} file(s) analyzed
+            {dataflow?.python_files_analyzed ?? 0} Py · {dataflow?.jsts_files_analyzed ?? 0} JS/TS
           </span>
         </div>
         {unsupported.length > 0 && (
@@ -362,7 +362,8 @@ export const DataFlowExplorer: React.FC<DataFlowExplorerProps> = ({
             )}
             {filteredFunctions.slice(0, 200).map((fn) => (
               <option key={`${fn.path}:${fn.scope}`} value={`${fn.path}:${fn.scope}`}>
-                {fn.path}:{fn.scope} ({fn.steps.length} steps{fn.truncated ? ", truncated" : ""})
+                [{fn.language ?? "python"}] {fn.path}:{fn.scope} ({fn.steps.length} steps
+                {fn.truncated ? ", truncated" : ""})
               </option>
             ))}
           </select>

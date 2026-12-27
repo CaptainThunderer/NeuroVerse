@@ -33,4 +33,11 @@ The local FastAPI server exposes authenticated, read-only, bounded endpoints (re
 - `GET /api/intelligence/interproc` — summaries, call resolutions, atomic `arg_to_param` / `return_to_caller` edges, taint findings, `recursive_functions`, `fixed_point_converged`, and `persistence_note`.
 - `POST /api/intelligence/trace` — safe offline JSONL trace import via validated repo-relative `trace_path` or bounded inline `content` (max 10 MB; never executes target code).
 
-These power the **Data Flow**, **Taint**, and **Traces** tabs inside `frontend/src/components/IntelligenceDrawer.tsx` (currently styled in NEUROVERSE's dark HUD theme; no light theme toggle exists). Direct sink calls are detected in both expression statements (`ast.Expr`) and return expressions (`ast.Return`) without duplicate reporting; interprocedural summaries also detect direct sink calls assigned via `ast.Assign`.
+These power the **Data Flow**, **Taint**, and **Traces** tabs inside `frontend/src/components/IntelligenceDrawer.tsx` (with persistent Dark/Light theme tokens). Direct sink calls are detected in both expression statements (`ast.Expr`) and return expressions (`ast.Return`) without duplicate reporting; interprocedural summaries also detect direct sink calls assigned via `ast.Assign`.
+
+## JavaScript & TypeScript Intraprocedural Analysis (Milestone 8)
+`src/neuroverse/intelligence/js_dataflow.py` reuses NEUROVERSE's existing Tree-sitter JS/TS/TSX parsers (`analyzers.tree_sitter_js._get_parser`) with zero new dependencies:
+- **Supported constructs:** `function_declaration`, `method_definition`, `arrow_function`, `function_expression`, `const`/`let`/`var` declarations, assignment/reassignment versioning (`name#1`, `name#2`), `return_statement`, `if_statement` conditional context, and `await_expression` unwrapping.
+- **Advisory-only JS/TS sanitizers:** `DOMPurify.sanitize`, `escapeHtml`, `encodeURIComponent`, and `path.basename` never unconditionally suppress findings (`confidence="low"` with context caveats).
+- **Public APIs:** `Project.analyze_jsts_dataflow()`, `Project.analyze_jsts_taint()`, and additive JS/TS support on `GET /api/intelligence/dataflow` and `GET /api/intelligence/taint`.
+- **Scope:** Intraprocedural only; JS/TS interprocedural summaries remain deferred. `ANALYZER_CACHE_VERSION` is bumped to `"2.2-jsts-dataflow-v1"`.

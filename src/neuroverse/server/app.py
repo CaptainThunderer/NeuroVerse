@@ -59,6 +59,11 @@ from neuroverse.intelligence.diff_impact import get_git_changed_files
 from neuroverse.intelligence.flow import discover_architecture_flows, find_component_paths
 from neuroverse.intelligence.impact import analyze_impact
 from neuroverse.intelligence.interprocedural import analyze_interprocedural
+from neuroverse.intelligence.js_dataflow import (
+    JS_PARTIAL_SANITIZERS,
+    analyze_jsts_dataflow,
+    analyze_jsts_taint,
+)
 from neuroverse.intelligence.runtime_trace import (
     MAX_TRACE_BYTES,
     _is_safe_rel_path,
@@ -530,6 +535,25 @@ def create_app(
             out[f.path] = raw.decode("utf-8", errors="replace")
         return out
 
+    def _collect_jsts_sources(max_bytes_per_file: int = 1024 * 1024) -> dict[str, str]:
+        if state.latest_result is None or state.repo_path is None:
+            return {}
+        out: dict[str, str] = {}
+        for f in state.latest_result.files:
+            if f.skipped_reason is not None or f.language not in (
+                "javascript",
+                "typescript",
+                "tsx",
+            ):
+                continue
+            target = state.repo_path / f.path
+            try:
+                raw = read_bytes_safe(target, max_bytes_per_file)
+            except OSError:
+                continue
+            out[f.path] = raw.decode("utf-8", errors="replace")
+        return out
+
     @app.get("/api/intelligence/dataflow", dependencies=[Depends(require_token)])
     async def api_intelligence_dataflow(
         limit: int = Query(default=200, ge=1, le=2000),
@@ -546,22 +570,27 @@ def create_app(
         def _compute() -> dict[str, Any]:
             assert state.latest_result is not None
             py_sources = _collect_python_sources()
-            all_flows = []
+            js_sources = _collect_jsts_sources()
+            all_flows: list[Any] = []
             for rel_path in sorted(py_sources):
                 all_flows.extend(analyze_python_dataflow(rel_path, py_sources[rel_path]))
+            for rel_path in sorted(js_sources):
+                all_flows.extend(analyze_jsts_dataflow(rel_path, js_sources[rel_path]))
+            supported = ["python", "javascript", "typescript", "tsx"]
             other_langs = sorted(
                 {
                     lang.language
                     for lang in state.latest_result.languages
-                    if lang.language != "python"
+                    if lang.language not in supported
                 }
             )
             truncated_fns = sum(1 for fl in all_flows if fl.truncated)
             steps_total = sum(len(fl.steps) for fl in all_flows)
             return {
-                "supported_languages": ["python"],
+                "supported_languages": supported,
                 "unsupported_languages": other_langs,
                 "python_files_analyzed": len(py_sources),
+                "jsts_files_analyzed": len(js_sources),
                 "functions_total": len(all_flows),
                 "steps_total": steps_total,
                 "truncated_functions": truncated_fns,
@@ -569,7 +598,7 @@ def create_app(
                 "functions": [dataclasses.asdict(fl) for fl in all_flows[:limit]],
                 "limitations": [
                     (
-                        "Intraprocedural Python AST analysis only; "
+                        "Intraprocedural analysis covers Python AST and JS/TS Tree-sitter; "
                         "other languages are not analyzed for data flow."
                     ),
                     (
@@ -597,30 +626,37 @@ def create_app(
         def _compute() -> dict[str, Any]:
             assert state.latest_result is not None
             py_sources = _collect_python_sources()
-            findings = []
+            js_sources = _collect_jsts_sources()
+            findings: list[Any] = []
             for rel_path in sorted(py_sources):
                 findings.extend(analyze_python_taint(rel_path, py_sources[rel_path]))
+            for rel_path in sorted(js_sources):
+                findings.extend(analyze_jsts_taint(rel_path, js_sources[rel_path]))
+            supported = ["python", "javascript", "typescript", "tsx"]
             other_langs = sorted(
                 {
                     lang.language
                     for lang in state.latest_result.languages
-                    if lang.language != "python"
+                    if lang.language not in supported
                 }
             )
+            combined_advisory = {
+                name: {"context": ctx, "note": note}
+                for name, (ctx, note) in {**PARTIAL_SANITIZERS, **JS_PARTIAL_SANITIZERS}.items()
+            }
             return {
-                "supported_languages": ["python"],
+                "supported_languages": supported,
                 "unsupported_languages": other_langs,
                 "python_files_analyzed": len(py_sources),
+                "jsts_files_analyzed": len(js_sources),
                 "total": len(findings),
                 "truncated": len(findings) > limit,
                 "findings": [dataclasses.asdict(f) for f in findings[:limit]],
-                "advisory_sanitizers": {
-                    name: {"context": ctx, "note": note}
-                    for name, (ctx, note) in PARTIAL_SANITIZERS.items()
-                },
+                "advisory_sanitizers": combined_advisory,
                 "sanitizer_policy": (
-                    "All built-in sanitizers (html.escape, bleach.clean, shlex.quote, "
-                    "os.path.basename) are advisory-only and never unconditionally clear taint; "
+                    "All built-in sanitizers (Python: html.escape, bleach.clean, shlex.quote, "
+                    "os.path.basename; JS/TS: DOMPurify.sanitize, escapeHtml, encodeURIComponent, "
+                    "path.basename) are advisory-only and never unconditionally clear taint; "
                     "matching findings remain visible with confidence='low'."
                 ),
             }

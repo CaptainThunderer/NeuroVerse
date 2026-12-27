@@ -107,9 +107,10 @@ def test_dataflow_taint_interproc_end_to_end(tmp_path: Path) -> None:
     df_res = client.get("/api/intelligence/dataflow", headers=headers)
     assert df_res.status_code == 200
     df = df_res.json()
-    assert df["supported_languages"] == ["python"]
-    assert "javascript" in df["unsupported_languages"]
+    assert df["supported_languages"] == ["python", "javascript", "typescript", "tsx"]
+    assert "javascript" not in df["unsupported_languages"]
     assert df["python_files_analyzed"] == 2
+    assert df["jsts_files_analyzed"] == 1
     assert df["functions_total"] >= 4
     scopes = {fn["scope"] for fn in df["functions"]}
     assert "handle" in scopes

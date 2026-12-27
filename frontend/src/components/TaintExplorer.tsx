@@ -242,6 +242,7 @@ export const TaintExplorer: React.FC<TaintExplorerProps> = ({
                 </span>
               </div>
               <div className="text-[10px] font-mono text-slate-300 truncate">
+                <span className="text-cyan-300 mr-1">[{f.language ?? "python"}]</span>
                 {f.path}:{f.scope} (src L{f.source_line} → sink L{f.sink_line}, var {f.variable})
               </div>
               {f.advisory_notes.length > 0 && (

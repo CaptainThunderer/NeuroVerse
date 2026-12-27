@@ -303,11 +303,15 @@ def scan_repository(
             )
     warnings.extend(merged.warnings)
 
+    skipped_paths = {f.path for f in files if f.skipped_reason is not None}
+    post_walked = walk_repository(repo_root, config, rules)
+    post_paths = {f.rel_path for f in post_walked.files if f.rel_path not in skipped_paths}
     snap_check = verify_snapshot(
         repo_root,
         pre_snapshot,
         verify_content=True,
         max_file_size_bytes=config.max_file_size_bytes,
+        current_paths=post_paths,
     )
     if not snap_check.consistent:
         warnings.append(
@@ -316,7 +320,8 @@ def scan_repository(
                 message=(
                     f"Repository changed during scan (mode={snap_check.verification_mode}, "
                     f"modified={list(snap_check.modified_paths)}, "
-                    f"deleted={list(snap_check.deleted_paths)}); "
+                    f"deleted={list(snap_check.deleted_paths)}, "
+                    f"added={list(snap_check.added_paths)}); "
                     "cache publication skipped to avoid mixing versions."
                 ),
             )

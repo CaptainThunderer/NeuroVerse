@@ -363,6 +363,44 @@ class Project:
 
         return list(analyze_interprocedural(self._python_sources()).taint_findings)
 
+    def _jsts_sources(self) -> dict[str, str]:
+        from neuroverse.scanner.paths import read_bytes_safe
+
+        res = self._ensure_scan()
+        files: dict[str, str] = {}
+        for f in res.files:
+            if f.skipped_reason is not None or f.language not in (
+                "javascript",
+                "typescript",
+                "tsx",
+            ):
+                continue
+            try:
+                files[f.path] = read_bytes_safe(
+                    self.root / f.path, self.config.max_file_size_bytes
+                ).decode("utf-8", errors="replace")
+            except OSError:
+                continue
+        return files
+
+    def analyze_jsts_dataflow(self) -> list[object]:
+        """Run intraprocedural JavaScript/TypeScript Tree-sitter data-flow analysis."""
+        from neuroverse.intelligence.js_dataflow import JsFunctionDataFlow, analyze_jsts_dataflow
+
+        out: list[JsFunctionDataFlow] = []
+        for rel, text in sorted(self._jsts_sources().items()):
+            out.extend(analyze_jsts_dataflow(rel, text))
+        return list(out)
+
+    def analyze_jsts_taint(self) -> list[object]:
+        """Run conservative intraprocedural JavaScript/TypeScript taint analysis."""
+        from neuroverse.intelligence.js_dataflow import JsTaintFinding, analyze_jsts_taint
+
+        out: list[JsTaintFinding] = []
+        for rel, text in sorted(self._jsts_sources().items()):
+            out.extend(analyze_jsts_taint(rel, text))
+        return list(out)
+
 
 # Backwards-compatible legacy handles preserving ``graph()`` as a method
 class Neuroverse(Project):

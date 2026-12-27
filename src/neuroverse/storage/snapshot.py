@@ -32,6 +32,7 @@ class SnapshotVerification:
     consistent: bool
     modified_paths: tuple[str, ...] = ()
     deleted_paths: tuple[str, ...] = ()
+    added_paths: tuple[str, ...] = ()
     verification_mode: str = "stat"  # "stat" | "content"
     note: str = (
         "Snapshot verification detects drift between scan phases; "
@@ -84,11 +85,13 @@ def verify_snapshot(
     *,
     verify_content: bool = False,
     max_file_size_bytes: int = 5 * 1024 * 1024,
+    current_paths: set[str] | None = None,
 ) -> SnapshotVerification:
-    """Verify whether any tracked file in ``before`` was modified or deleted.
+    """Verify whether any tracked file in ``before`` was modified, deleted, or added.
 
     When ``verify_content=True`` and ``before`` carries ``sha256`` digests, also detects
-    same-size modifications with preserved modification timestamps.
+    same-size modifications with preserved modification timestamps. When ``current_paths``
+    is provided (from a safe repository re-walk), newly created files are also reported.
     """
     modified: list[str] = []
     deleted: list[str] = []
@@ -106,9 +109,11 @@ def verify_snapshot(
             current_sha = _sha256_file(p, max_file_size_bytes)
             if current_sha is None or current_sha != old.sha256:
                 modified.append(rel)
+    added = sorted(current_paths - set(before.files)) if current_paths is not None else []
     return SnapshotVerification(
-        consistent=(not modified and not deleted),
+        consistent=(not modified and not deleted and not added),
         modified_paths=tuple(modified),
         deleted_paths=tuple(deleted),
+        added_paths=tuple(added),
         verification_mode="content" if verify_content else "stat",
     )
