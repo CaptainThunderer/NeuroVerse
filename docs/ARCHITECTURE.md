@@ -94,3 +94,11 @@ Not yet addressed (later milestones): sandboxed test execution, local API token/
 - All flows, paths, responsibilities, and tour steps are derived strictly from static graph evidence and never execute target code or fabricate runtime traces.
 - Directories without identifiable static signals report `"Responsibility could not be determined confidently from static evidence."`
 - Related tests reflect static import/call/feature associations, not runtime test coverage.
+
+---
+
+## NEUROVERSE 2.1.0 — Language Adapter Registry & Multi-Language Dispatch
+
+- **`DEFAULT_LANGUAGE_REGISTRY` (`src/neuroverse/analyzers/languages.py`):** Centralizes `LanguageAdapterSpec` metadata (`language`, `extensions`, `capability_level`, `parser_backend`, `supports_*` flags) and replaces the hardcoded capability map in `scanner/pipeline.py`.
+- **Analyzer Dispatch:** `PolyglotAnalyzer` (`src/neuroverse/analyzers/polyglot.py`) calls `get_all_adapters()` to lazily merge the 9 extended adapters (`src/neuroverse/analyzers/polyglot_extended.py`) alongside the 4 core structural adapters (`Java`, `C`, `C++`, `PHP`). Python uses stdlib `ast`; JS/TS use pinned `tree-sitter` grammars.
+- **AST vs Structural Guarantees:** All structural adapters execute zero repository code, require no external SDKs/compilers, leave uncomputed complexity metrics as `None`, and use safe file reads (`read_bytes_safe`). Call extraction on the 11 structural languages with `supports_calls=True` is file-level (capped at 25 callee names per file); Shell and SQL declare `supports_calls=False`.

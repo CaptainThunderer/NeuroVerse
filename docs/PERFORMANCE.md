@@ -32,3 +32,14 @@ Each synthetic repository contains Python modules in 20 subpackages with cross-f
 ## Known Bottleneck Beyond 10,000 Files
 
 - `static-analysis` and `intelligence` scale super-linearly around `10,000+` dense Python modules (`~41.7s` at `10,020` files) primarily inside hotspot/boundary aggregation passes and cycle enumeration. Use `--max-files` / `--exclude` for massive monorepos.
+
+## Polyglot Benchmark Baseline (NEUROVERSE 2.1.0)
+
+Measured on `Windows-10-10.0.26300-SP0` (Python `3.11.9`) using `scripts/benchmark_polyglot.py` (16-language synthetic repository; zero external SDKs required; asserts `imports_extracted == internal + stdlib + external + unresolved + ambiguous`):
+
+| Scale | Files / Lines | Modules / Decls | Imports (`int/std/ext/unres/ambig`) | Cold Scan | Warm Scan (SQLite) | Peak Memory |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Small (`10`/lang) | `160` / `410` | `160` / `230` | `90` (`0/40/50/0/0`) | `2.49s` (`64.4` files/s) | `0.88s` (`2.82x`) | `4.62 MB` |
+| Medium (`30`/lang) | `480` / `1,230` | `480` / `690` | `270` (`0/120/150/0/0`) | `7.28s` (`65.9` files/s) | `2.08s` (`3.50x`) | `12.86 MB` |
+
+Synthetic benchmarks measure small polyglot fixtures and should not be generalized directly to every real-world repository layout.

@@ -17,7 +17,7 @@ NEUROVERSE reports each language's exact analysis depth honestly via `LanguageSt
 
 ## Supported Languages (Unreleased 2.1.0 Development)
 
-> **Release Note:** Published **NEUROVERSE 2.0.0** includes `full_ast` for Python/JS/TS and `structural` for Java, C, C++, and PHP. The 9 additional structural adapters (**Go, Rust, C#, Ruby, Kotlin, Swift, Scala, Shell, SQL**) and the centralized `LanguageAdapterRegistry` are part of the **`[Unreleased]` 2.1.0** development cycle.
+> **Release Note:** **NEUROVERSE 2.1.0** includes `full_ast` for Python/JS/TS, `structural` for all 13 languages below (**Go, Rust, Java, C, C++, C#, PHP, Ruby, Kotlin, Swift, Scala, Shell, SQL**), and the centralized `LanguageAdapterRegistry`. Published **NEUROVERSE 2.0.0** includes `full_ast` for Python/JS/TS and `structural` for Java, C, C++, and PHP only.
 
 | Language | Extensions | Parser Backend | Capability | Imports | Symbols | Calls | Inheritance | Complexity |
 | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |

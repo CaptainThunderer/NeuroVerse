@@ -34,6 +34,7 @@ Central directory for all user, architecture, security, performance, release, an
 
 ## Migration and Releases
 
+- **[Migration Guide (2.0.0 to 2.1.0)](MIGRATION_2_0_TO_2_1.md):** Documents the centralized `LanguageAdapterRegistry`, 9 additional structural language adapters, reconciled polyglot benchmarks, and Schema `1.1` compatibility.
 - **[Migration Guide (1.x to 2.0.0)](MIGRATION_1_TO_2.md):** Covers 2.0.0 explainability features, new `/api/intelligence/flows` and `/api/intelligence/path` endpoints, additive models, framework impact bridging, and Schema `1.1` compatibility.
 - **[Migration Guide (0.2.0 to 1.0.0)](MIGRATION_0.2_TO_1.0.md):** Explains backward compatibility with Schema `1.1`, additive `Project` API methods (`security_scan()`, `cancel_token`), `ScanConfig` options, and language capability reporting.
 - **[Changelog](../CHANGELOG.md):** Records all notable additions, improvements, and fixes across releases using Keep a Changelog formatting.

@@ -2,6 +2,7 @@
 
 > **See your code. Understand its connections.**
 
+[![Latest Release](https://img.shields.io/github/v/release/CaptainThunderer/NeuroVerse?label=release)](https://github.com/CaptainThunderer/NeuroVerse/releases/tag/v2.1.0)
 [![PyPI version](https://img.shields.io/pypi/v/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![Python versions](https://img.shields.io/pypi/pyversions/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![CI](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml)
@@ -45,7 +46,7 @@ NEUROVERSE requires **Python 3.11+**. End users installing published distributio
 python -m pip install neuroverse
 ```
 
-Installs the read-only scanner, Python AST & JS/TS Tree-sitter analyzers, structural multi-language adapters, static intelligence engine, and CLI (`pydantic`, `typer`, `rich`, `pathspec`, `tree-sitter`, `tree-sitter-javascript`, `tree-sitter-typescript`). Core imports never load FastAPI, Uvicorn, or Watchdog.
+Installs the read-only scanner, Python AST & JS/TS Tree-sitter analyzers, extensible `LanguageAdapterRegistry` with 13 zero-SDK structural multi-language adapters, static intelligence engine, and CLI (`pydantic`, `typer`, `rich`, `pathspec`, `tree-sitter`, `tree-sitter-javascript`, `tree-sitter-typescript`). No external language SDKs or compilers are required for structural scanning. Core imports never load FastAPI, Uvicorn, or Watchdog.
 
 ### With Interactive 3D Visualization (`[viz]`)
 
@@ -151,14 +152,19 @@ Backwards-compatible aliases `Neuroverse` and `Neuron` remain exported alongside
 - **Architecture Flows & Component Path Finder:** Discovers static flows across frontend API calls, backend routes, handlers, and entry points (`GET /api/intelligence/flows`) and traces directed, reverse, or bidirectional paths between components (`POST /api/intelligence/path`).
 - **Guided Repository Tour:** Generates an interactive, step-by-step architectural walkthrough from static scan evidence with 3D highlighting, keyboard navigation, and direct links to the Inspector and Path Finder.
 
-NEUROVERSE explicitly distinguishes **full AST analysis** from **structural analysis**:
+## Supported Languages & Capabilities (NEUROVERSE 2.1.0)
+
+NEUROVERSE explicitly distinguishes **full AST analysis** from **structural analysis** via `DEFAULT_LANGUAGE_REGISTRY` (`src/neuroverse/analyzers/languages.py`) and `LanguageStat.analysis_capability`:
 
 | Language / Ecosystem | Analysis Depth | Extracted Facts |
 | :--- | :--- | :--- |
-| **Python** | Full AST (`ast`) | Modules, imports, classes, functions, methods, calls, decorators, complexity metrics, dynamic relationship inference |
-| **JavaScript / TypeScript / JSX / TSX** | Full AST (`tree-sitter`) | Modules, imports/exports, classes, functions, methods, calls, complexity metrics |
-| **Java, C, C++, PHP** | Structural (`structural`) | Comment/string-aware packages/namespaces, imports/`#include`s, classes/structs, functions/methods, calls (uncomputed complexity metrics remain `None`) |
-| **Manifests & Config** | Manifest / File (`manifest_only` / `file_only`) | `pyproject.toml`, `requirements*.txt`, `package.json`, JSON, YAML, TOML, INI, HTML, CSS, Markdown |
+| **Python** | Full AST (`full_ast`, stdlib `ast`) | Modules, imports, classes, functions, methods, calls, decorators, complexity metrics, dynamic relationship inference |
+| **JavaScript / TypeScript / JSX / TSX** | Full AST (`full_ast`, `tree-sitter`) | Modules, imports/exports, classes, functions, methods, calls, complexity metrics |
+| **Go, Rust, Java, C, C++, C#, PHP, Ruby, Kotlin, Swift, Scala** | Structural (`structural`) | Comment/string-aware packages/namespaces, imports/`#include`s, types/classes/structs/traits, functions/methods, inheritance (where supported), and **file-level** call candidates (capped at 25/file). Complexity remains `None`. |
+| **Shell/Bash, SQL** | Structural (`structural`) | Shell `source`/`.` includes & functions; SQL `CREATE TABLE/VIEW/FUNCTION/PROCEDURE` & `REFERENCES/JOIN/FROM`. Calls are **not** extracted (`supports_calls=False`). Complexity remains `None`. |
+| **JSON, YAML, TOML, INI** | Manifest (`manifest_only`) | `pyproject.toml`, `requirements*.txt`, `package.json`, and configuration parsing |
+
+> **Important Honesty Note:** The 13 structural adapters perform heuristic, comment- and string-aware structural parsing — **not** full AST or compiler-grade semantic analysis. The 9 newer structural adapters (`Go`, `Rust`, `C#`, `Ruby`, `Kotlin`, `Swift`, `Scala`, `Shell`, `SQL`) currently classify standard-library imports (e.g., `fmt`, `std::fmt`, `System`, `Foundation`) as `external`. See [`docs/LANGUAGE_SUPPORT.md`](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/LANGUAGE_SUPPORT.md) for the complete matrix and benchmark baseline.
 
 **Framework & API Support:**
 - **Backend routes:** Flask, FastAPI, Django, Express.js, Next.js (App Router & Pages Router).
@@ -171,7 +177,7 @@ NEUROVERSE explicitly distinguishes **full AST analysis** from **structural anal
 ```text
 Repository (Read-Only)
   -> Safe Scanner (.gitignore pruning, hashing, incremental cache, symlink/secret guards)
-  -> Language & Framework Discovery (Python AST, Tree-sitter JS/TS, Java/C/C++/PHP structural, manifests)
+  -> Language & Framework Discovery (DEFAULT_LANGUAGE_REGISTRY: Python AST, Tree-sitter JS/TS, 13 structural adapters, manifests)
   -> Dependency & API Analysis (imports, cycles/SCCs, backend routes, fetch/axios matching)
   -> Static Code Intelligence (call chains, dynamic relationship inference, dead code, complexity, hotspots, boundaries, impact, diagnostics)
   -> Evidence-Backed Architecture Graph (Schema 1.1 nodes, edges, source references)
@@ -221,6 +227,9 @@ Browse the complete [Documentation Index](https://github.com/CaptainThunderer/Ne
 | [Architecture Overview](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/ARCHITECTURE.md) | Pipeline stages, analyzer registry, intelligence modules, and graph model |
 | [Security Model](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/SECURITY.md) | Read-only guarantees, redaction, symlink protections, and local server security |
 | [Performance Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/PERFORMANCE.md) | Scalability benchmarks, incremental SQLite caching, and large-repository tuning |
+| [Language Support Matrix](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/LANGUAGE_SUPPORT.md) | Full AST vs structural vs manifest-only capability matrix, limitations, and polyglot benchmark baseline |
+| [Migration Guide (2.0.0 to 2.1.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/MIGRATION_2_0_TO_2_1.md) | New `LanguageAdapterRegistry`, 9 structural adapters, Schema `1.1` compatibility |
+| [Migration Guide (1.x to 2.0.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/MIGRATION_1_TO_2.md) | 2.0.0 explainability features, flows, path finder, and guided tour |
 | [Migration Guide (0.2.0 to 1.0.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/MIGRATION_0.2_TO_1.0.md) | Schema `1.1` compatibility, new `Project` methods, and analyzer metadata changes |
 | [Troubleshooting](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/TROUBLESHOOTING.md) | Solutions for common installation, scanning, and visualization issues |
 
