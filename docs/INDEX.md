@@ -20,6 +20,8 @@ Central directory for all user, architecture, security, performance, release, an
 - **[Evidence & Accuracy Model](ACCURACY_MODEL.md):** Unified `Provenance`, `AnalysisCompleteness`, `Evidence`, and `ResolutionStatus` semantics.
 - **[Interface-Aware Impact Analysis](IMPACT_ANALYSIS.md):** Symbol-level change classification and optional read-only Git diff impact.
 - **[Test Execution Security](TEST_EXECUTION_SECURITY.md):** Fail-closed isolation contract, credential env filtering, and host limitations for optional test execution.
+- **[Isolation Provider Contract](ISOLATION_PROVIDER_CONTRACT.md):** Vendor-neutral trusted provider state machine, capability verification semantics, and strict policy rules.
+- **[Repository Snapshot Staging](REPOSITORY_SNAPSHOT_STAGING.md):** Deterministic, bounded, read-only repository snapshot staging and manifest integrity verification.
 - **[Data-Flow & Taint Analysis](DATAFLOW_AND_TAINT.md):** Python & JS/TS intraprocedural/interprocedural data-flow, advisory-only taint rules, and ES/CommonJS module resolution.
 - **[Runtime Trace Format](RUNTIME_TRACE_FORMAT.md):** Safe JSONL runtime trace ingestion schema, limits, and stale-revision handling.
 
