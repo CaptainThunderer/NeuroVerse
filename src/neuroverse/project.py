@@ -335,6 +335,46 @@ class Project:
             repo_root=self.root,
         )
 
+    def runtime_capabilities(self, isolation_provider: object | None = None) -> object:
+        """Return honest runtime observation capability discovery without executing code."""
+        from neuroverse.intelligence.runtime_observer import observe_capabilities
+
+        return observe_capabilities(isolation_provider)  # type: ignore[arg-type]
+
+    def correlate_runtime_trace(
+        self,
+        trace_path: str | os.PathLike[str],
+        *,
+        expected_repository: str | None = None,
+        expected_revision: str | None = None,
+    ) -> object:
+        """Import a runtime trace via strict validation and correlate with static functions."""
+        from neuroverse.intelligence.runtime_correlation import (
+            StaticFunctionRef,
+            correlate_runtime_with_static,
+        )
+        from neuroverse.intelligence.runtime_trace import import_runtime_trace as _import_trace
+
+        scan_res = self._ensure_scan()
+        report = _import_trace(
+            Path(trace_path),
+            expected_repository=expected_repository,
+            expected_revision=expected_revision,
+            repo_root=self.root,
+        )
+        static_fns = [
+            StaticFunctionRef(
+                id=n.id,
+                path=n.path or "",
+                name=n.label,
+                qualname=n.label,
+                line=n.line,
+            )
+            for n in scan_res.graph.nodes
+            if n.kind.value in ("function", "method") and n.path
+        ]
+        return correlate_runtime_with_static(static_fns, report.events)
+
     def _python_sources(self) -> dict[str, str]:
         from neuroverse.scanner.paths import read_bytes_safe
 

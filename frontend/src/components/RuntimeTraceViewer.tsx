@@ -1,7 +1,7 @@
-import React, { useState } from "react";
-import { AlertTriangle, FileText, Upload } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertTriangle, FileText, ShieldAlert, Upload } from "lucide-react";
 import type { NeuroverseClient } from "../api/client";
-import type { SourceTarget, TraceImportReport } from "../types/neuroverse";
+import type { RuntimeCapabilities, SourceTarget, TraceImportReport } from "../types/neuroverse";
 
 interface RuntimeTraceViewerProps {
   client: NeuroverseClient;
@@ -24,6 +24,22 @@ export const RuntimeTraceViewer: React.FC<RuntimeTraceViewerProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<TraceImportReport | null>(null);
+  const [capabilities, setCapabilities] = useState<RuntimeCapabilities | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    client
+      .runtimeCapabilities()
+      .then((res) => {
+        if (active) setCapabilities(res);
+      })
+      .catch(() => {
+        /* Capability discovery is informational; import stays available. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [client]);
 
   const handleImport = async () => {
     if (loading) return;
@@ -55,6 +71,17 @@ export const RuntimeTraceViewer: React.FC<RuntimeTraceViewerProps> = ({
         Runtime events reflect specific executions only and are never merged silently into
         static call/dependency facts.
       </div>
+
+      {capabilities && !capabilities.execution_available && (
+        <div className="p-2 rounded-lg bg-amber-950/25 border border-amber-500/35 text-[9.5px] text-amber-200 flex items-start gap-1.5">
+          <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">Live Execution Unavailable:</span>{" "}
+            {capabilities.reason}. Import an external JSONL trace below to inspect historical
+            observations.
+          </div>
+        </div>
+      )}
 
       <div className="space-y-1.5">
         <label className="text-[10px] uppercase tracking-wider text-slate-400">
@@ -107,6 +134,13 @@ export const RuntimeTraceViewer: React.FC<RuntimeTraceViewerProps> = ({
               <span>{report.total_events} event(s)</span>
             </div>
             <div className="flex flex-wrap gap-2 text-[9.5px]">
+              {report.trace_provenance && (
+                <span>provenance: {report.trace_provenance}</span>
+              )}
+              {report.truncated && <span>truncated</span>}
+              {(report.dropped_events ?? 0) > 0 && (
+                <span>dropped: {report.dropped_events}</span>
+              )}
               {report.stale && <span>stale</span>}
               {report.incompatible && <span>incompatible</span>}
               {report.invalid_locations > 0 && (
@@ -153,6 +187,7 @@ export const RuntimeTraceViewer: React.FC<RuntimeTraceViewerProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] text-cyan-200 flex items-center gap-1 truncate">
                     <FileText className="w-3 h-3 shrink-0" />
+                    {ev.sequence !== null && ev.sequence !== undefined ? `#${ev.sequence} ` : ""}
                     {ev.event_type} · {ev.event_id}
                   </span>
                   {ev.timestamp && (

@@ -65,6 +65,11 @@ from neuroverse.intelligence.js_dataflow import (
     analyze_jsts_taint,
 )
 from neuroverse.intelligence.js_interprocedural import analyze_jsts_interprocedural
+from neuroverse.intelligence.runtime_correlation import (
+    StaticFunctionRef,
+    correlate_runtime_with_static,
+)
+from neuroverse.intelligence.runtime_observer import observe_capabilities
 from neuroverse.intelligence.runtime_trace import (
     MAX_TRACE_BYTES,
     _is_safe_rel_path,
@@ -820,6 +825,8 @@ def create_app(
             return {
                 "source_path": source_label,
                 "validation_status": report.validation_status,
+                "trace_provenance": report.trace_provenance,
+                "dropped_events": report.dropped_events,
                 "stale": report.stale,
                 "incompatible": report.incompatible,
                 "malformed_lines": report.malformed_lines,
@@ -830,7 +837,7 @@ def create_app(
                 "warnings": list(report.warnings),
                 "note": report.note,
                 "total_events": len(report.events),
-                "truncated": len(report.events) > display_limit,
+                "truncated": report.truncated or len(report.events) > display_limit,
                 "events": [e.model_dump(mode="json") for e in report.events[:display_limit]],
             }
 
@@ -838,6 +845,69 @@ def create_app(
             return await asyncio.to_thread(_import)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/intelligence/runtime/capabilities", dependencies=[Depends(require_token)])
+    async def api_intelligence_runtime_capabilities() -> dict[str, Any]:
+        caps = observe_capabilities()
+        return {
+            "execution_available": caps.execution_available,
+            "reason": caps.reason,
+            "trusted_providers": list(caps.trusted_providers),
+            "supported_observer_languages": list(caps.supported_observer_languages),
+            "isolation_requirements": list(caps.isolation_requirements),
+            "default_limits": dict(caps.default_limits),
+            "limitations": list(caps.limitations),
+        }
+
+    @app.post("/api/intelligence/runtime/correlate", dependencies=[Depends(require_token)])
+    async def api_intelligence_runtime_correlate(req: TraceImportRequest) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before correlating a runtime trace."
+            )
+        imported = await api_intelligence_trace(req)
+        raw_events = imported.get("events", [])
+        from neuroverse.intelligence.runtime_trace import RuntimeTraceEvent
+
+        parsed_events = [RuntimeTraceEvent.model_validate(e) for e in raw_events]
+        static_fns = [
+            StaticFunctionRef(
+                id=n.id,
+                path=n.path or "",
+                name=n.label,
+                qualname=n.label,
+                line=n.line,
+            )
+            for n in state.latest_result.graph.nodes
+            if n.kind.value in ("function", "method") and n.path
+        ]
+        corr = correlate_runtime_with_static(static_fns, parsed_events)
+        display_limit = 500
+        return {
+            "source_path": imported["source_path"],
+            "trace_provenance": imported.get("trace_provenance", "external_import"),
+            "validation_status": imported["validation_status"],
+            "truncated": imported["truncated"],
+            "both_count": corr.both_count,
+            "static_only_count": corr.static_only_count,
+            "runtime_only_count": corr.runtime_only_count,
+            "ambiguous_count": corr.ambiguous_count,
+            "unresolved_count": corr.unresolved_count,
+            "note": corr.note,
+            "entries": [
+                {
+                    "status": e.status,
+                    "runtime_key": e.runtime_key,
+                    "file_path": e.file_path,
+                    "function": e.function,
+                    "static_id": e.static_id,
+                    "candidates": list(e.candidates),
+                    "observed_count": e.observed_count,
+                    "reason": e.reason,
+                }
+                for e in corr.entries[:display_limit]
+            ],
+        }
 
     @app.get("/api/intelligence/dependencies", dependencies=[Depends(require_token)])
     async def api_intelligence_dependencies(

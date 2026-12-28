@@ -644,11 +644,22 @@ export interface RuntimeTraceEvent {
   line?: number | null;
   column?: number | null;
   callee?: string | null;
+  sequence?: number | null;
+  monotonic_ns?: number | null;
+  thread_id?: number | null;
+  caller?: string | null;
+  call_site_line?: number | null;
+  call_depth?: number | null;
+  language?: string | null;
+  exception_type?: string | null;
+  provenance?: string | null;
 }
 
 export interface TraceImportReport {
   source_path: string;
   validation_status: "valid" | "stale" | "incompatible" | "partial" | string;
+  trace_provenance?: string;
+  dropped_events?: number;
   stale: boolean;
   incompatible: boolean;
   malformed_lines: number;
@@ -661,6 +672,16 @@ export interface TraceImportReport {
   total_events: number;
   truncated: boolean;
   events: RuntimeTraceEvent[];
+}
+
+export interface RuntimeCapabilities {
+  execution_available: boolean;
+  reason: string;
+  trusted_providers: string[];
+  supported_observer_languages: string[];
+  isolation_requirements: string[];
+  default_limits: Record<string, number>;
+  limitations: string[];
 }
 
 // --- Milestone 7: Dependencies, Diff Impact, Coverage & API Specs ---

@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [Unreleased]
 
+### Added (V3 Milestone 11 — Runtime Observation Engine Foundation)
+- Added `src/neuroverse/intelligence/runtime_observer.py` (`RuntimeObservationLimits`, `RuntimeObservationConfig`, `RuntimeObservationSession`, `RuntimeObservationCapabilities`, `RuntimeEventCollector`, `observe_capabilities`, `observe_repository_target`, and controlled synthetic `observe_python_callable` using `sys.setprofile` + exception tracing).
+- Extended `src/neuroverse/intelligence/runtime_trace.py` additively with schema `1.1` observation event types and optional fields (`sequence`, `monotonic_ns`, `thread_id`, `caller`, `call_site_line`, `call_depth`, `language`, `exception_type`, `provenance`), explicit `truncated`/`dropped_events`/`trace_provenance`, and external-import provenance protection.
+- Added `src/neuroverse/intelligence/runtime_correlation.py` (`correlate_runtime_with_static`) distinguishing `both`, `static_only`, `runtime_only`, `ambiguous`, and `unresolved` without mutating static graph edges.
+- Added `Project.runtime_capabilities()`, `Project.correlate_runtime_trace()`, authenticated `GET /api/intelligence/runtime/capabilities` and `POST /api/intelligence/runtime/correlate`, and `RuntimeTraceViewer.tsx` capability/provenance/truncation indicators.
+- Preserved fail-closed isolation (`TRUSTED_ISOLATION_PROVIDERS` remains empty; untrusted targets cannot execute on the host).
+
 ## [2.2.1] - 2026-12-28
 
 ### Fixed

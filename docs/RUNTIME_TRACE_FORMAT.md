@@ -22,4 +22,15 @@ Each JSONL line is validated against `RuntimeTraceEvent` (`frozen=True, extra="f
 
 ## Public API & CLI
 - `Project.import_runtime_trace(path, expected_revision=None)`
+- `Project.runtime_capabilities()` — honest capability discovery (reports `execution_available=False` when `TRUSTED_ISOLATION_PROVIDERS` is empty)
+- `Project.correlate_runtime_trace(path, expected_revision=None)` — correlates validated events against static graph functions (`both`, `static_only`, `runtime_only`, `ambiguous`, `unresolved`)
 - `neuroverse trace --file <jsonl> [--expected-rev REV] [--json]`
+
+## M11 Runtime Observation Schema (`schema_version = "1.1"`, Additive)
+Existing `1.0` traces remain fully supported. Schema `1.1` adds optional observation fields (`sequence`, `monotonic_ns`, `thread_id`, `caller`, `call_site_line`, `call_depth`, `language`, `exception_type`, `provenance`) and event types (`session_start`, `function_enter`, `function_exit`, `function_exception`, `call_observed`, `session_end`, `observation_truncated`).
+
+- **Privacy by default:** Raw argument values, return values, local variables, environment variables, headers, and full exception messages are **never** captured by `RuntimeEventCollector` / `observe_python_callable`; string fields pass through `redact_secrets()` and length truncation before buffering or disk writes.
+- **Bounds (`RuntimeObservationLimits`):** `max_events=10_000` (cap `50_000`, **hard total cap across all events including `session_start`, `observation_truncated`, and `session_end`**; when `max_events >= 2`, the final slot is reserved for `observation_truncated` so persisted JSONL carries the marker), `max_trace_bytes=5 MB` (cap `10 MB`, hard persistence bound across all written events), `max_field_len=512`, `max_depth=128`, `max_duration_seconds=10.0`, `max_buffer_events=1_000`. When `max_events` is exhausted, further events (including markers if no slot remains) are dropped, `dropped_events` is incremented, and `truncated=True` is set on the session report.
+- **Provenance:** Externally supplied JSONL files always receive `trace_provenance="external_import"` unless an internal observer explicitly supplies `trusted_provenance`.
+- **Execution safety:** Untrusted repository targets fail closed (`observe_repository_target` returns `isolation_unavailable`) while `TRUSTED_ISOLATION_PROVIDERS` is empty. The `sys.setprofile` Python observer is intended strictly for controlled synthetic fixtures owned by tests.
+- **Known Python prototype limitations:** Observes Python frames only; C-extension calls, native code, async task lineage, thread-crossing correlation, and frames without source files are excluded or incomplete.

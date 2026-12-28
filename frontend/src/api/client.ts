@@ -9,6 +9,7 @@ import type {
   ImpactReport,
   InterproceduralReport,
   PathFinderReport,
+  RuntimeCapabilities,
   ScanResult,
   SnapshotSummary,
   SourceFileResponse,
@@ -313,6 +314,14 @@ export class NeuroverseClient {
       `/api/intelligence/interproc?limit=${limit}`,
       undefined,
       { timeoutMs: 30_000, ...opts }
+    );
+  }
+
+  runtimeCapabilities(opts?: RequestOptions) {
+    return this.request<RuntimeCapabilities>(
+      "/api/intelligence/runtime/capabilities",
+      undefined,
+      { timeoutMs: 10_000, ...opts }
     );
   }
 
