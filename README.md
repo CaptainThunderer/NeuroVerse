@@ -2,13 +2,16 @@
 
 > **See your code. Understand its connections.**
 
-[![Latest Release](https://img.shields.io/github/v/release/CaptainThunderer/NeuroVerse?label=release)](https://github.com/CaptainThunderer/NeuroVerse/releases/tag/v2.2.0)
+[![Latest Release](https://img.shields.io/github/v/release/CaptainThunderer/NeuroVerse?label=release)](https://github.com/CaptainThunderer/NeuroVerse/releases/tag/v2.2.1)
 [![PyPI version](https://img.shields.io/pypi/v/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![Python versions](https://img.shields.io/pypi/pyversions/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![CI](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/LICENSE)
 
 NEUROVERSE is an offline-first, AI-free **Software Engineering Intelligence Platform** (Python library, CLI, and optional 3D architecture visualization) for read-only repository understanding, static code analysis, architecture and dependency discovery, data-flow & conservative taint analysis, flow tracing, and change-impact simulation.
+
+### Highlights in 2.2.1
+- **CLI Reliability & Discoverability:** Restored global `--version` / `-V` and added global `-h` / `--help` across the root CLI and all 22 public subcommands, backed by isolated wheel launcher verification on Linux and Windows CI, corrected `README.md` command signatures (`coverage --report`, `trace --file`, Markdown-only `report`), and ANSI-safe regression tests in `tests/test_cli_v3.py`.
 
 ### Highlights in 2.2.0
 - **Python & JS/TS Data-Flow and Taint Intelligence:** Intraprocedural and interprocedural data-flow & conservative taint analysis across Python (`ast`), JavaScript, TypeScript, and TSX (Tree-sitter), with **advisory-only** sanitizers (`confidence="low"` with context caveats).

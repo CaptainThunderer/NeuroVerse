@@ -5,6 +5,17 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-28
+
+### Fixed
+- **Global `--version` and `-V` options:** Added an eager global `--version` / `-V` callback in `src/neuroverse/cli/app.py` printing `neuroverse {__version__} (schema {SCHEMA_VERSION})` and exiting `0`, matching the `version` subcommand and reading directly from `neuroverse._version.__version__`.
+- **Global `-h` help option:** Configured `context_settings={"help_option_names": ["-h", "--help"]}` on the root Typer app so `-h` and `--help` work consistently across the root CLI and all 22 public subcommands.
+- **CLI documentation accuracy:** Corrected `README.md` command examples (`coverage --report coverage.json`, `trace --file trace.jsonl`, Markdown-only `report`), added PowerShell path-quoting examples and Windows troubleshooting commands (`Get-Command`, `where.exe`, `python -m pip show`).
+
+### Added
+- **CLI regression test suite:** Added `tests/test_cli_v3.py` covering global version/help options, ANSI-safe help output assertions, no-arg help, error exit codes, all 22 subcommands' `--help` / `-h`, `python -m neuroverse` from outside the repo, and lazy optional dependency safety.
+- **CI packaging verification:** Extended the `python-distribution` wheel smoke test and added isolated Windows wheel CLI launcher verification (`neuroverse.exe` and `python -m neuroverse`) in the `windows-desktop` job, plus CI validation on `main`.
+
 ## [2.2.0] - 2026-12-28
 
 ### Added (Accuracy, Reliability, Data Flow, JS/TS Interprocedural & Module Resolution)
