@@ -36,6 +36,7 @@ app = typer.Typer(
     ),
     no_args_is_help=True,
     add_completion=False,
+    context_settings={"help_option_names": ["-h", "--help"]},
 )
 
 err = Console(stderr=True)
@@ -126,9 +127,25 @@ def _write(path: Path, text: str, root: str) -> None:
     err.print(f"Wrote {escape(str(path))}")
 
 
+def _version_callback(value: bool) -> None:
+    if value:
+        out.print(f"neuroverse {__version__} (schema {SCHEMA_VERSION})")
+        raise typer.Exit(code=0)
+
+
 @app.callback()
 def _root(
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable debug logging.")] = False,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            help="Show the package and JSON schema versions and exit.",
+            callback=_version_callback,
+            is_eager=True,
+        ),
+    ] = False,
 ) -> None:
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.WARNING,

@@ -87,7 +87,12 @@ jobs:
           python -m venv venv_core
           ./venv_core/bin/pip install "$WHL"
           ./venv_core/bin/neuroverse --help >/dev/null
+          ./venv_core/bin/neuroverse -h >/dev/null
+          ./venv_core/bin/neuroverse --version
+          ./venv_core/bin/neuroverse -V
           ./venv_core/bin/neuroverse version
+          ./venv_core/bin/python -m neuroverse --version
+          ./venv_core/bin/python -m neuroverse --help >/dev/null
           ./venv_core/bin/python - "$REPO" <<'PY'
           import sys
           from neuroverse import Project
@@ -148,6 +153,46 @@ jobs:
           $installers = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue
           if (-not $installers) { throw "No NSIS installer found under desktop/src-tauri/target/release/bundle/nsis" }
           $installers | Select-Object Name, Length
+      - name: Verify isolated Windows wheel CLI launchers
+        shell: pwsh
+        run: |
+          $tmpRoot = Join-Path $env:RUNNER_TEMP ("nv-win-cli-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+          $outDir = Join-Path $tmpRoot "dist"
+          $venvDir = Join-Path $tmpRoot "venv"
+          try {
+            New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+            python -m pip install --quiet build
+            python -m build --wheel --outdir $outDir
+            $whl = (Get-ChildItem -Path $outDir -Filter "*.whl" | Select-Object -First 1).FullName
+            if (-not $whl) { throw "Built wheel not found in $outDir" }
+            python -m venv $venvDir
+            $vpy = Join-Path $venvDir "Scripts\python.exe"
+            $vexe = Join-Path $venvDir "Scripts\neuroverse.exe"
+            & $vpy -m pip install --quiet $whl
+            if ($LASTEXITCODE -ne 0) { throw "pip install wheel failed" }
+            Push-Location $tmpRoot
+            try {
+              $v1 = & $vexe --version; if ($LASTEXITCODE -ne 0) { throw "neuroverse.exe --version failed" }
+              $v2 = & $vexe -V; if ($LASTEXITCODE -ne 0) { throw "neuroverse.exe -V failed" }
+              $v3 = & $vexe version; if ($LASTEXITCODE -ne 0) { throw "neuroverse.exe version failed" }
+              $v4 = & $vpy -m neuroverse --version; if ($LASTEXITCODE -ne 0) { throw "python -m neuroverse --version failed" }
+              if (-not ($v1 -match "^neuroverse \d+\.\d+\.\d+ \(schema .+\)$")) { throw "Unexpected version output: $v1" }
+              if ($v2 -ne $v1 -or $v3 -ne $v1 -or $v4 -ne $v1) { throw "Version output mismatch: '$v1' / '$v2' / '$v3' / '$v4'" }
+              & $vexe --help | Out-Null; if ($LASTEXITCODE -ne 0) { throw "neuroverse.exe --help failed" }
+              & $vexe -h | Out-Null; if ($LASTEXITCODE -ne 0) { throw "neuroverse.exe -h failed" }
+              & $vpy -m neuroverse --help | Out-Null; if ($LASTEXITCODE -ne 0) { throw "python -m neuroverse --help failed" }
+              $loc = & $vpy -c "import neuroverse, sys; assert 'fastapi' not in sys.modules and 'watchdog' not in sys.modules; print(neuroverse.__file__)"
+              if ($LASTEXITCODE -ne 0) { throw "Import safety check failed" }
+              if ($loc -notlike "*site-packages*") { throw "Package did not import from site-packages: $loc" }
+              Write-Host "Verified Windows wheel CLI: $v1 ($loc)"
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            if (Test-Path $tmpRoot) {
+              Remove-Item -Path $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
       - uses: actions/upload-artifact@v5
         with:
           name: windows-desktop-installer

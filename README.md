@@ -71,8 +71,12 @@ Adds the optional local loopback server and live watcher (`fastapi`, `uvicorn[st
 ```powershell
 python -m pip install "neuroverse[viz]"
 
-# Check version (note: use `version`, not `--version`)
-python -m neuroverse version
+# Check version (`--version`, `-V`, and `version` all work)
+python -m neuroverse --version
+neuroverse --version
+
+# View available commands and options (`--help` and `-h` work everywhere)
+python -m neuroverse --help
 
 # Navigate into a specific project folder (never your home directory)
 cd "path\to\your\project"
@@ -116,7 +120,39 @@ Backwards-compatible aliases `Neuroverse` and `Neuron` remain exported alongside
 
 ---
 
-## CLI Reference
+## Command-Line Usage
+
+Both the `neuroverse` console script and `python -m neuroverse` support identical options and subcommands. Global options include `--version` / `-V`, `--help` / `-h`, and `--verbose` / `-v`.
+
+### Verify Installation
+
+```powershell
+neuroverse --version
+neuroverse -V
+neuroverse version
+python -m neuroverse --version
+neuroverse --help
+neuroverse -h
+```
+
+### PowerShell Examples (Including Paths With Spaces)
+
+```powershell
+# Scan a path containing spaces
+neuroverse scan "D:\My Projects\sample-app"
+
+# Export scan and graph JSON documents
+neuroverse scan "D:\My Projects\sample-app" -o scan.json --graph-output graph.json
+
+# Validate an exported JSON file
+neuroverse validate scan.json
+
+# Inspect a specific subcommand's options
+neuroverse analyze -h
+neuroverse visualize --help
+```
+
+### CLI Reference
 
 | Command | Purpose | Extra / Authorization |
 | :--- | :--- | :--- |
@@ -125,12 +161,39 @@ Backwards-compatible aliases `Neuroverse` and `Neuron` remain exported alongside
 | `neuroverse routes <path>` | Discover backend routes, frontend API calls, and cross-stack matches | Core |
 | `neuroverse graph <path>` | Export evidence-backed architecture graph (`json` / stdout or `-o`) | Core |
 | `neuroverse health <path>` | Compute conservative repository health summary | Core |
-| `neuroverse report <path>` | Generate Markdown or JSON diagnostic report | Core |
+| `neuroverse report <path>` | Generate Markdown diagnostic report (stdout or `-o`) | Core |
+| `neuroverse validate <file>` | Validate a scan result or graph JSON file against the schema | Core |
+| `neuroverse schema <name>` | Print JSON Schema for `scan-result` or `graph-document` | Core |
+| `neuroverse version` | Print package and JSON schema versions (same as `--version` / `-V`) | Core |
+| `neuroverse deps <path>` | Inspect manifests, lockfiles, and dependency reconciliation | Core |
+| `neuroverse diff-impact <path>` | Simulate direct and transitive impact for changed files | Core |
+| `neuroverse coverage --report coverage.json` | Import `coverage.py` JSON or LCOV report (`-r` / `--report`, `--json`) | Core |
+| `neuroverse api-specs <path>` | Inspect offline OpenAPI, GraphQL, or Proto specifications | Core |
+| `neuroverse dataflow <path>` | Run intraprocedural data-flow analysis | Core |
+| `neuroverse interproc <path>` | Run interprocedural data-flow analysis | Core |
+| `neuroverse taint <path>` | Run conservative intraprocedural Python taint analysis (advisory sanitizers) | Core |
+| `neuroverse trace --file trace.jsonl` | Validate external JSONL runtime trace (`-f` / `--file`, optional `--expected-rev`, `--json`) | Core |
 | `neuroverse visualize <path>` | Start `127.0.0.1` local server and open the 3D UI | Requires `[viz]` |
 | `neuroverse watch <path>` | Watch repository files and trigger live rescans | Requires `[viz]` |
 | `neuroverse test <path> --yes` | Run discovered `pytest` / Playwright suites and track regressions | Requires explicit `--yes` |
 
 `neuroverse diagnose` and `neuroverse launch` remain supported aliases for `analyze` and `visualize`.
+
+### CLI Troubleshooting (Windows PowerShell)
+
+```powershell
+# Confirm which executable PowerShell resolves
+Get-Command neuroverse
+where.exe neuroverse
+
+# Verify installed package version and installed console scripts
+python -m pip show neuroverse
+python -m pip show -f neuroverse
+
+# Always works even if Scripts\ is not on PATH or blocked by policy
+python -m neuroverse --version
+python -m neuroverse --help
+```
 
 ---
 
