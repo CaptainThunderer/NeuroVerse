@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 
@@ -12,6 +13,12 @@ from neuroverse import SCHEMA_VERSION, __version__
 from neuroverse.cli import app
 
 runner = CliRunner()
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
 
 ALL_REGISTERED_COMMANDS = (
     "scan",
@@ -59,11 +66,12 @@ def test_version_subcommand_matches_global_flag() -> None:
 def test_global_help_option_lists_all_commands(flag: str) -> None:
     result = runner.invoke(app, [flag])
     assert result.exit_code == 0, result.output
-    assert "Usage:" in result.output
-    assert "-V" in result.output and "--version" in result.output
-    assert "-h" in result.output and "--help" in result.output
+    output = _plain(result.output)
+    assert "Usage:" in output
+    assert "-V" in output and "--version" in output
+    assert "-h" in output and "--help" in output
     for command in ALL_REGISTERED_COMMANDS:
-        assert command in result.output, f"Missing command {command!r} in {flag} output"
+        assert command in output, f"Missing command {command!r} in {flag} output"
 
 
 def test_no_arguments_displays_help() -> None:
