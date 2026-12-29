@@ -1,0 +1,15 @@
+# Default conservative Git & action safety policy.
+# Allowed values: allow | confirm | deny
+schema_version: "0.1"
+read_only_git: "allow"
+commit: "confirm"
+push: "confirm"
+merge: "confirm"
+rebase: "confirm"
+reset: "confirm"
+clean: "confirm"
+branch_delete: "confirm"
+tag: "confirm"
+release_publish: "confirm"
+force_push: "deny"
+discard_uncommitted: "deny"

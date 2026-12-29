@@ -1,0 +1,6 @@
+# Minimal constraints template. Keep accepted and rejected choices evidence-backed.
+schema_version: "0.1"
+architectural_invariants: []
+accepted_technologies: []
+rejected_technologies: []
+known_limitations: []

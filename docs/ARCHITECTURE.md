@@ -88,6 +88,12 @@ Not yet addressed (later milestones): sandboxed test execution, local API token/
 
 4. **Guided Repository Tour (Milestone 4)**
    - `frontend/src/utils/repoTour.ts` deterministically generates sequential tour steps from `ScanResult` (Repository Overview → Entry Point → Core Architecture Hub → Internal Dependencies → API & Request Surface → Data & Persistence → Configuration & Manifests → Testing Architecture), omitting unsubstantiated stages and noting uncertainty when entry points or tests are absent.
+
+---
+
+## Companion Track — Project Guardian V1 (Agent Skill)
+
+A separate, dependency-free Agent Skill (`.agents/skills/neuroverse-project-guardian/`) provides project context continuity, scope-drift detection, append-only decision tracking, and Git integrity checks for AI coding agents. It requires no changes to the Python core and invokes `neuroverse` CLI commands strictly optionally and read-only. See [Project Guardian V1](PROJECT_GUARDIAN.md) for architecture and compatibility details.
    - `GuidedTourPanel` provides `Previous`/`Next`, keyboard navigation (`ArrowLeft`/`ArrowRight`/`Escape`), optional autoplay (`Pause`/`Resume`), `Restart`, `Exit Tour`, 3D node + neighbor highlighting, and direct links to `InspectorPanel`, **Path Finder**, and **Architecture Flows**.
 
 ### Limitations & Fallbacks

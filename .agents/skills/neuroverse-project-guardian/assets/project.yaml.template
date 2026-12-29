@@ -1,0 +1,7 @@
+# Minimal project context template. Never fabricate values; keep "unknown" until verified.
+schema_version: "0.1"
+name: "unknown"
+vision: "unknown"
+status: "unknown"
+objectives: []
+non_goals: []

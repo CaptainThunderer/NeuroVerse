@@ -1,0 +1,33 @@
+# Project Context: <PROJECT_NAME>
+
+> Minimal entrypoint for humans and AI coding agents. Replace placeholders only with verified facts. Leave unknown fields as `unknown`.
+
+## Vision
+unknown
+
+## Current Objectives
+- unknown
+
+## Active Milestone
+- **Milestone:** unknown
+- **Acceptance Criteria:**
+  - unknown
+
+## Architectural Invariants & Non-Goals
+- **Invariants:** unknown
+- **Non-Goals:** unknown
+
+## Key Links & Memory Files
+- `.neuroverse/project.yaml` — vision, goals, non-goals (optional)
+- `.neuroverse/roadmap.yaml` — milestones & acceptance criteria (optional)
+- `.neuroverse/constraints.yaml` — constraints & rejected tech (optional)
+- `.neuroverse/decisions.jsonl` — append-only decision ledger (optional)
+- `.neuroverse/current-state.yaml` — latest verified state & handoff (optional)
+- `.neuroverse/permissions.yaml` — Git safety policy (optional)
+- `.neuroverse/backlog.yaml` — deferred ideas (optional)
+
+## Working Agreement
+- Verify repository state with Git before and after edits.
+- Check `.neuroverse/decisions.jsonl` before repeating architectural research.
+- Flag scope drift or decision conflicts before implementing.
+- Require explicit confirmation for commit, push, merge, rebase, reset, clean, branch delete, tag, or release.

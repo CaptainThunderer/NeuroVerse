@@ -1,0 +1,8 @@
+# Minimal current-state / handoff template. Record only verified checks and real output.
+schema_version: "0.1"
+updated_at: "unknown"
+branch: "unknown"
+summary: "unknown"
+verified_checks: []
+blockers: []
+next_step: "unknown"

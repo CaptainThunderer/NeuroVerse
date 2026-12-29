@@ -274,6 +274,17 @@ Repository (Read-Only)
 
 ---
 
+## NEUROVERSE Project Guardian V1 (Agent Skill)
+
+Alongside the Python library (`3.0.0` on `python-library`), this branch (`feature/project-guardian-agent-skill`) ships **NEUROVERSE Project Guardian V1** ([`.agents/skills/neuroverse-project-guardian/`](.agents/skills/neuroverse-project-guardian/SKILL.md)) — a portable, dependency-free, Agent Skills-compatible governance and continuity layer for AI coding agents.
+
+- **Three layers:** Project Context (`NEUROVERSE.md` / optional `.neuroverse/*`), concise canonical `SKILL.md` with progressive-disclosure references, and stdlib Python Git/scope/decision verification scripts.
+- **Optional integration:** Works standalone without the `neuroverse` Python package; optionally leverages read-only `neuroverse` CLI commands when installed.
+- **Compatibility:** Live verified in **Google Antigravity**; specification-based for **OpenAI Codex**; adapter-only validation for **Claude Code**, **Cursor**, **GitHub Copilot**, and **Gemini CLI** (external runtimes not live-tested in this environment).
+- **Guide & details:** See [Project Guardian V1 Documentation](docs/PROJECT_GUARDIAN.md).
+
+---
+
 ## Desktop Companion
 
 An optional Tauri desktop companion is available under [`desktop/`](https://github.com/CaptainThunderer/NeuroVerse/tree/python-library/desktop). In **1.0.0**, the desktop companion is **Windows-only** and separate from the PyPI `neuroverse` Python distribution. macOS and Linux desktop builds are planned for a future release.
@@ -298,6 +309,7 @@ Browse the complete [Documentation Index](https://github.com/CaptainThunderer/Ne
 | Document | Description |
 | :--- | :--- |
 | [Documentation Index](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/INDEX.md) | Categorized hub linking all user, architecture, security, performance, and release guides |
+| [Project Guardian V1](docs/PROJECT_GUARDIAN.md) | Portable Agent Skill for project context, scope-drift checks, decision continuity, and Git governance |
 | [Installation Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/INSTALLATION.md) | Core, `[viz]`, editable development, and offline installation instructions |
 | [Quickstart Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/QUICKSTART.md) | End-to-end first scan, CLI commands, and 3D visualization walkthrough |
 | [Architecture Overview](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/ARCHITECTURE.md) | Pipeline stages, analyzer registry, intelligence modules, and graph model |

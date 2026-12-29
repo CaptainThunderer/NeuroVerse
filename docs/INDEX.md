@@ -9,6 +9,7 @@ Central directory for all user, architecture, security, performance, release, an
 - **[Installation Guide](INSTALLATION.md):** Covers installing `neuroverse` (core), `neuroverse[viz]` (with the bundled 3D dashboard), editable source setups, and offline environments.
 - **[Quickstart Guide](QUICKSTART.md):** Walks through scanning a repository with the CLI and Python `Project` API, inspecting findings, and opening the local 3D visualization.
 - **[Troubleshooting Guide](TROUBLESHOOTING.md):** Documents solutions for common environment, missing `[viz]` extras, path validation, and browser startup issues.
+- **[Project Guardian V1](PROJECT_GUARDIAN.md):** Documents the portable Agent Skill for project context, scope-drift checks, decision continuity, Git governance, and safe adapter installation.
 
 ---
 

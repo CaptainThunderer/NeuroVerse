@@ -1,0 +1,5 @@
+# Minimal roadmap template. Track active milestone and explicit acceptance criteria.
+schema_version: "0.1"
+active_milestone: "unknown"
+acceptance_criteria: []
+milestones: []

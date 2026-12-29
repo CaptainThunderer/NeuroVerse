@@ -5,6 +5,13 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [Unreleased]
 
+### Added (NEUROVERSE Project Guardian V1 — Branch `feature/project-guardian-agent-skill`)
+- **Portable Agent Skill (`.agents/skills/neuroverse-project-guardian/`, `metadata.version: "1.0.0"`):** Open Agent Skills-compatible project-integrity, scope-drift detection, decision-continuity, and Git safety governance layer developed independently of the NEUROVERSE Python library (`3.0.0`).
+- **Three-layer design:** Minimal project context templates (`NEUROVERSE.md` + optional `.neuroverse/*.yaml` & `decisions.jsonl`), concise 66-line canonical `SKILL.md` with 9 progressive-disclosure references, and 7 zero-dependency Python 3.11+ stdlib scripts (`_yaml_lite.py`, `context_check.py`, `git_preflight.py`, `scope_check.py`, `decision_ledger.py`, `validate_skill.py`, `install_adapter.py`).
+- **Safety & hardening:** Symlink/Windows-junction refusal and unmanaged-directory protection in `install_adapter.py`, prefix-boundary/traversal/absolute-path checks in `scope_check.py`, multi-node cycle and status-transition validation in `decision_ledger.py`, lossless NUL-delimited (`-z`) Git status parsing and unborn-HEAD secret scanning in `git_preflight.py`, strict minimal YAML subset parsing (BOM-safe, duplicate-key rejection) in `_yaml_lite.py`, and 18 regression tests in `tests/test_project_guardian.py`.
+- **Documentation:** Added `docs/PROJECT_GUARDIAN.md` and updated `README.md`, `docs/INDEX.md`, and `docs/ARCHITECTURE.md` with Project Guardian V1 overview, installation, honest compatibility tiers (Antigravity live-verified; Codex spec-based; Claude Code/Cursor/Copilot/Gemini CLI adapter-validated only), and limitations.
+- **Note:** Python library package version remains `3.0.0` independently.
+
 ## [3.0.0] - 2026-12-29
 
 ### Added (NEUROVERSE V3 Core — Runtime Observation, Native Isolation & Dynamic Intelligence)
