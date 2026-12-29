@@ -1,4 +1,0 @@
-# The credentials below are FAKE and exist only to demonstrate redaction.
-internal-lib @ https://demo:notarealtoken@packages.example.com/internal-lib-1.0.tar.gz
-requests>=2
-this line is not a requirement!

@@ -1,3 +1,0 @@
-flask>=3.0
-flask-cors  # CORS support
-requests==2.32.3

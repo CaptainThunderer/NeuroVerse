@@ -1,5 +1,7 @@
+# Python
 __pycache__/
 *.py[cod]
+*$py.class
 .venv/
 venv/
 build/
@@ -10,15 +12,24 @@ dist/
 .ruff_cache/
 .coverage
 htmlcov/
+
+# Local project state & sensitive files
 .neuroverse/
-*.tmp
-node_modules/
-frontend/dist/
-src/neuroverse/_static/
-desktop/src-tauri/target/
-*.zip
-*.tsbuildinfo
 .env
 .env.*
 !.env.example
+
+# Generated / temporary / packaging artifacts
+node_modules/
+*.tsbuildinfo
+*.db
+*.tmp
+*.zip
+*.sha256
+.guardian-adapter-manifest.json
+
+# Leftover local artifacts when switching from python-library
+src/neuroverse/_static/
+desktop/src-tauri/target/
 validation_outputs/
+examples/*/ignored_output/

@@ -19,10 +19,27 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "generic-secret-assign",
         re.compile(
-            r"""(?i)\b(?:api_key|secret_key|password|access_token)\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{16,}["']"""
+            r"""(?i)\b(?:api_key|secret_key|password|access_token)\s*[:=]\s*["']([A-Za-z0-9_\-/+=]{16,})["']"""
         ),
     ),
 ]
+
+_PLACEHOLDER_RE = re.compile(
+    r"(?i)(?:replace|placeholder|example|changeme|change_me|your_|dummy|sample|redacted|todo|xxxx)"
+)
+
+
+def _match_secret_label(line: str) -> list[str]:
+    """Return matched secret pattern labels for a single line without returning raw values."""
+    matched: list[str] = []
+    for label, pattern in SECRET_PATTERNS:
+        m = pattern.search(line)
+        if not m:
+            continue
+        if label == "generic-secret-assign" and _PLACEHOLDER_RE.search(m.group(1)):
+            continue
+        matched.append(label)
+    return matched
 
 ARTIFACT_SUFFIXES = (
     ".pyc",
@@ -78,6 +95,11 @@ def _git(repo: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
         )
 
 
+def _in_artifact_dir(rel_path: str) -> bool:
+    parts = rel_path.replace("\\", "/").split("/")
+    return any(part in ARTIFACT_DIR_PARTS or part.endswith(".egg-info") for part in parts[:-1])
+
+
 def _is_artifact_path(rel_path: str) -> str | None:
     p = rel_path.replace("\\", "/")
     parts = p.split("/")
@@ -97,9 +119,8 @@ def _is_artifact_path(rel_path: str) -> str | None:
 def _scan_secrets_in_text(rel_path: str, text: str) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
     for lineno, line in enumerate(text.splitlines(), start=1):
-        for label, pattern in SECRET_PATTERNS:
-            if pattern.search(line):
-                hits.append({"path": rel_path, "line": lineno, "pattern": label})
+        for label in _match_secret_label(line):
+            hits.append({"path": rel_path, "line": lineno, "pattern": label})
     return hits
 
 
@@ -145,9 +166,8 @@ def _scan_diff_output(diff_text: str) -> list[dict[str, Any]]:
         if line.startswith("+++ b/"):
             current_file = line[6:]
         elif line.startswith("+") and not line.startswith("+++"):
-            for label, pattern in SECRET_PATTERNS:
-                if pattern.search(line[1:]):
-                    hits.append({"path": current_file or "<diff>", "line": 0, "pattern": label})
+            for label in _match_secret_label(line[1:]):
+                hits.append({"path": current_file or "<diff>", "line": 0, "pattern": label})
     return hits
 
 
@@ -220,6 +240,9 @@ def run_preflight(
                 if diff_proc.returncode == 0:
                     secret_hits.extend(_scan_diff_output(diff_proc.stdout))
         for rel in sorted(untracked):
+            if _in_artifact_dir(rel):
+                # Already reported in artifact_hits; avoid stalling on node_modules/build trees.
+                continue
             fpath = root / rel
             try:
                 if fpath.is_symlink():

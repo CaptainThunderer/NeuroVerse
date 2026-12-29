@@ -528,6 +528,21 @@ class TestGitGovernanceScenarios(unittest.TestCase):
             self.assertIn("new name café.txt", rres["staged"])
             self.assertTrue(any(h["pattern"] == "github-fine-grained-token" for h in rres["secret_hits"]))
 
+    def test_placeholder_values_do_not_trigger_generic_secret_false_positive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            clean = Path(tmp) / "clean_fp"
+            _init_repo(clean)
+            (clean / ".env.example").write_text("API_KEY=replace_me\n", encoding="utf-8")
+            (clean / "docs_example.md").write_text(
+                'Example: `api_key = "replace_with_your_key"`\n'
+                'Note: `secret_key = "your_placeholder_token"`\n',
+                encoding="utf-8",
+            )
+            res = run_preflight(clean)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["secret_hits"], [])
+            self.assertEqual(res["artifact_hits"], [])
+
     def test_11_branch_divergence_detection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
