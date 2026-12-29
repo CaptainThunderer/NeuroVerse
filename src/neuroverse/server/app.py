@@ -56,6 +56,7 @@ from neuroverse.intelligence.coverage_import import (
 )
 from neuroverse.intelligence.dataflow import analyze_python_dataflow
 from neuroverse.intelligence.diff_impact import get_git_changed_files
+from neuroverse.intelligence.dynamic_taint import analyze_dynamic_taint
 from neuroverse.intelligence.flow import discover_architecture_flows, find_component_paths
 from neuroverse.intelligence.impact import analyze_impact
 from neuroverse.intelligence.interprocedural import analyze_interprocedural
@@ -906,6 +907,48 @@ def create_app(
                     "reason": e.reason,
                 }
                 for e in corr.entries[:display_limit]
+            ],
+        }
+
+    @app.post("/api/intelligence/runtime/dynamic-taint", dependencies=[Depends(require_token)])
+    async def api_intelligence_runtime_dynamic_taint(req: TraceImportRequest) -> dict[str, Any]:
+        if state.latest_result is None or state.repo_path is None:
+            raise HTTPException(
+                status_code=404, detail="Run a scan before analyzing dynamic taint."
+            )
+        imported = await api_intelligence_trace(req)
+        from neuroverse.intelligence.runtime_trace import RuntimeTraceEvent
+
+        parsed_events = [RuntimeTraceEvent.model_validate(e) for e in imported.get("events", [])]
+        dt = analyze_dynamic_taint(
+            parsed_events,
+            trace_provenance=imported.get("trace_provenance", "external_import"),
+        )
+        return {
+            "source_path": imported["source_path"],
+            "trace_provenance": imported.get("trace_provenance", "external_import"),
+            "validation_status": imported["validation_status"],
+            "sources_observed": dt.sources_observed,
+            "sinks_observed": dt.sinks_observed,
+            "events_analyzed": dt.events_analyzed,
+            "truncated": imported["truncated"] or dt.truncated,
+            "note": dt.note,
+            "findings": [
+                {
+                    "finding_id": f.finding_id,
+                    "source_event_id": f.source_event_id,
+                    "sink_event_id": f.sink_event_id,
+                    "source_function": f.source_function,
+                    "sink_function": f.sink_function,
+                    "source_location": f.source_location,
+                    "sink_location": f.sink_location,
+                    "path_functions": list(f.path_functions),
+                    "confidence": f.confidence,
+                    "provenance": f.provenance,
+                    "advisory_sanitizer_seen": f.advisory_sanitizer_seen,
+                    "reason": f.reason,
+                }
+                for f in dt.findings
             ],
         }
 
