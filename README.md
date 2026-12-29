@@ -2,13 +2,17 @@
 
 > **See your code. Understand its connections.**
 
-[![Latest Release](https://img.shields.io/github/v/release/CaptainThunderer/NeuroVerse?label=release)](https://github.com/CaptainThunderer/NeuroVerse/releases/tag/v2.2.1)
+[![Latest Release](https://img.shields.io/github/v/release/CaptainThunderer/NeuroVerse?label=release)](https://github.com/CaptainThunderer/NeuroVerse/releases/tag/v3.0.0)
 [![PyPI version](https://img.shields.io/pypi/v/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![Python versions](https://img.shields.io/pypi/pyversions/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![CI](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/LICENSE)
 
 NEUROVERSE is an offline-first, AI-free **Software Engineering Intelligence Platform** (Python library, CLI, and optional 3D architecture visualization) for read-only repository understanding, static code analysis, architecture and dependency discovery, data-flow & conservative taint analysis, flow tracing, and change-impact simulation.
+
+### Highlights in 3.0.0
+- **Runtime Observation & Dynamic Intelligence:** Additive JSONL trace schema `1.1`, bounded privacy-preserving `RuntimeEventCollector` (zero raw arguments/returns/secrets), controlled synthetic Python observer (`sys.setprofile` + exception tracing), static/runtime identity correlation (`both`, `static_only`, `runtime_only`, `ambiguous`, `unresolved`), Node.js runtime capability detection, and metadata-only dynamic taint analysis (`POST /api/intelligence/runtime/dynamic-taint`).
+- **Trusted Isolation Architecture:** Vendor-neutral `VerifiedRuntimeProvider` contract and 11-state audit machine, safe read-only repository snapshot staging (`src/neuroverse/testing/snapshot.py`), and a lazily imported pure-stdlib Windows-native AppContainer + Job Object adapter (`src/neuroverse/testing/native/_windows.py`) verified by live boundary probes on Windows 11 Home — zero Docker, WSL, or extra dependencies. `TRUSTED_ISOLATION_PROVIDERS` remains empty by default (fail-closed) until independently registered.
 
 ### Highlights in 2.2.1
 - **CLI Reliability & Discoverability:** Restored global `--version` / `-V` and added global `-h` / `--help` across the root CLI and all 22 public subcommands, backed by isolated wheel launcher verification on Linux and Windows CI, corrected `README.md` command signatures (`coverage --report`, `trace --file`, Markdown-only `report`), and ANSI-safe regression tests in `tests/test_cli_v3.py`.

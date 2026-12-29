@@ -5,12 +5,20 @@ versioning: [SemVer](https://semver.org/). The JSON schema has its own `schema_v
 
 ## [Unreleased]
 
-### Added (V3 Milestone 11 — Runtime Observation Engine Foundation)
-- Added `src/neuroverse/intelligence/runtime_observer.py` (`RuntimeObservationLimits`, `RuntimeObservationConfig`, `RuntimeObservationSession`, `RuntimeObservationCapabilities`, `RuntimeEventCollector`, `observe_capabilities`, `observe_repository_target`, and controlled synthetic `observe_python_callable` using `sys.setprofile` + exception tracing).
-- Extended `src/neuroverse/intelligence/runtime_trace.py` additively with schema `1.1` observation event types and optional fields (`sequence`, `monotonic_ns`, `thread_id`, `caller`, `call_site_line`, `call_depth`, `language`, `exception_type`, `provenance`), explicit `truncated`/`dropped_events`/`trace_provenance`, and external-import provenance protection.
-- Added `src/neuroverse/intelligence/runtime_correlation.py` (`correlate_runtime_with_static`) distinguishing `both`, `static_only`, `runtime_only`, `ambiguous`, and `unresolved` without mutating static graph edges.
-- Added `Project.runtime_capabilities()`, `Project.correlate_runtime_trace()`, authenticated `GET /api/intelligence/runtime/capabilities` and `POST /api/intelligence/runtime/correlate`, and `RuntimeTraceViewer.tsx` capability/provenance/truncation indicators.
-- Preserved fail-closed isolation (`TRUSTED_ISOLATION_PROVIDERS` remains empty; untrusted targets cannot execute on the host).
+## [3.0.0] - 2026-12-29
+
+### Added (NEUROVERSE V3 Core — Runtime Observation, Native Isolation & Dynamic Intelligence)
+- **Runtime Observation Foundation (M11, `2a8ae9f`):** Additive JSONL trace schema `1.1`, bounded `RuntimeEventCollector` with pre-persistence secret redaction, controlled synthetic Python observer (`sys.setprofile` + exception tracing) with `cProfile`-safe hook restoration and balanced per-frame call-depth accounting, per-import validation caching, resolved-root symlink containment, static/runtime correlation (`both`, `static_only`, `runtime_only`, `ambiguous`, `unresolved`), and `RuntimeTraceViewer` capability/provenance/truncation indicators.
+- **Trusted Isolation Provider Contract & State Machine (M12.1, `2a6d2e0`):** Vendor-neutral `VerifiedRuntimeProvider` Protocol, 11-state `ProviderLifecycle` audit machine, independent 6-status capability verification model, 13-rule `IsolationPolicySpec`, centralized authorization gate, and optional read-only Docker/WSL diagnostic. `TRUSTED_ISOLATION_PROVIDERS` remains empty by default (fail-closed).
+- **Safe Repository Snapshot Staging (M12.2, `51eb859`):** Deterministic, bounded, read-only repository snapshot staging (`src/neuroverse/testing/snapshot.py`) with mandatory sensitive-file exclusions, reparse-point/symlink rejection, `lstat`/`fstat` identity verification, canonical manifest SHA-256 integrity digest, and ownership-checked cleanup.
+- **Windows-Native AppContainer + Job Object Adapter (M12.4):** Lazily imported pure-stdlib `ctypes` backend (`src/neuroverse/testing/native/_windows.py`) enforcing zero-capability ephemeral AppContainer isolation, minimal explicit DACLs, sanitized `lpEnvironment`, suspended process assignment to Win32 Job Objects (memory/PID/timeout/`KILL_ON_JOB_CLOSE`), and active live boundary probes (`read_staged`, `deny_write_staged`, `write_output`, `deny_read_sentinel`, `deny_ipv4`, `deny_ipv6`, `deny_localhost`, `no_host_secret_env`).
+- **Node.js Runtime Capability Detection (M13):** Read-only detection (`src/neuroverse/intelligence/js_runtime_observer.py`) of already-installed Node.js runtimes and native TypeScript type-stripping support without installing external runtimes.
+- **Dynamic Data-Flow & Conservative Taint Intelligence (M14):** Metadata-only dynamic source/sink observation analysis (`src/neuroverse/intelligence/dynamic_taint.py`) preserving advisory-only sanitizer policy and explicit provenance separation, exposed via authenticated `POST /api/intelligence/runtime/dynamic-taint`.
+
+### Security & Compatibility Notes
+- `SCHEMA_VERSION` remains `"1.1"`; all existing static analysis APIs and CLI commands remain fully compatible and work without any isolation provider.
+- `TRUSTED_ISOLATION_PROVIDERS` remains empty (`frozenset()`) by default; untrusted repository execution fails closed unless an independently verified provider is explicitly registered.
+- Zero Docker, WSL, Hyper-V, or additional runtime dependencies introduced.
 
 ## [2.2.1] - 2026-12-28
 
