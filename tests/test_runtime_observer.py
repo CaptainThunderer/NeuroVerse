@@ -370,7 +370,9 @@ def test_m11_1_hook_restoration_cprofile_and_callables(tmp_path: Path) -> None:
             val, exc, rep = observe_python_callable(mod.work, repo_root=repo)
             assert val == 42 and exc is None
             assert rep.session.cleanup_error is None
-            assert isinstance(sys.getprofile(), cProfile.Profile)
+            # Python 3.12+ implements cProfile via sys.monitoring rather than sys.setprofile.
+            if sys.version_info < (3, 12):
+                assert isinstance(sys.getprofile(), cProfile.Profile)
         finally:
             pr.disable()
 
