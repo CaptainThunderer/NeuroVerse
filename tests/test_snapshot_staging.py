@@ -301,13 +301,14 @@ def test_m12_2_2_copy_file_streaming_rejects_mid_copy_identity_change(
     src.write_text(original_text, encoding="utf-8")
     staging_parent = tmp_path / "staging"
 
+    resolved_src_str = str(src.resolve())
     real_lstat = os.lstat
     app_lstat_calls = 0
 
     def mutated_lstat(path, *args, **kwargs):
         nonlocal app_lstat_calls
         st = real_lstat(path, *args, **kwargs)
-        if Path(path) == src.resolve():
+        if os.fspath(path) == resolved_src_str:
             app_lstat_calls += 1
             # Calls 1-3 happen during walk/pre-open checks; simulate inode replacement
             # on the post-copy after_lstat inside _copy_file_streaming().
