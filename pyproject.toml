@@ -69,14 +69,14 @@ neuroverse = "neuroverse.cli.app:main"
 
 [project.urls]
 Homepage = "https://github.com/CaptainThunderer/NeuroVerse"
-Documentation = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INDEX.md"
+Documentation = "https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/INDEX.md"
 Repository = "https://github.com/CaptainThunderer/NeuroVerse"
-Changelog = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/CHANGELOG.md"
 Issues = "https://github.com/CaptainThunderer/NeuroVerse/issues"
-"Security Policy" = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/SECURITY.md"
-"Installation Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INSTALLATION.md"
-"Quickstart Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/QUICKSTART.md"
-"Contributing Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/main/CONTRIBUTING.md"
+"Security Policy" = "https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/SECURITY.md"
+"Installation Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/INSTALLATION.md"
+"Quickstart Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/QUICKSTART.md"
+"Contributing Guide" = "https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/CONTRIBUTING.md"
 Releases = "https://github.com/CaptainThunderer/NeuroVerse/releases"
 
 [tool.setuptools.dynamic]

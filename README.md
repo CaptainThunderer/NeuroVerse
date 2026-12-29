@@ -5,8 +5,8 @@
 [![Latest Release](https://img.shields.io/github/v/release/CaptainThunderer/NeuroVerse?label=release)](https://github.com/CaptainThunderer/NeuroVerse/releases/tag/v3.0.0)
 [![PyPI version](https://img.shields.io/pypi/v/neuroverse.svg)](https://pypi.org/project/neuroverse/)
 [![Python versions](https://img.shields.io/pypi/pyversions/neuroverse.svg)](https://pypi.org/project/neuroverse/)
-[![CI](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/LICENSE)
+[![CI](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml/badge.svg?branch=python-library)](https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/LICENSE)
 
 NEUROVERSE is an offline-first, AI-free **Software Engineering Intelligence Platform** (Python library, CLI, and optional 3D architecture visualization) for read-only repository understanding, static code analysis, architecture and dependency discovery, data-flow & conservative taint analysis, flow tracing, and change-impact simulation.
 
@@ -69,7 +69,7 @@ python -m pip install "neuroverse[viz]"
 
 Adds the optional local loopback server and live watcher (`fastapi`, `uvicorn[standard]`, `watchdog`) along with the pre-built React + Three.js dashboard bundled inside the package. (`neuroverse[server]` is retained as a compatibility alias.)
 
-> **Windows Note:** `python -m pip` is recommended on Windows (PowerShell and VS Code terminals) because Application Control or organizational policies may block direct `pip.exe` execution. If `neuroverse` is not recognized after installation, invoke it as `python -m neuroverse` (for example `python -m neuroverse version`) or add your Python Scripts directory to `PATH` (see [Installation Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INSTALLATION.md)).
+> **Windows Note:** `python -m pip` is recommended on Windows (PowerShell and VS Code terminals) because Application Control or organizational policies may block direct `pip.exe` execution. If `neuroverse` is not recognized after installation, invoke it as `python -m neuroverse` (for example `python -m neuroverse version`) or add your Python Scripts directory to `PATH` (see [Installation Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/INSTALLATION.md)).
 
 ---
 
@@ -240,7 +240,7 @@ NEUROVERSE explicitly distinguishes **full AST analysis** from **structural anal
 | **Shell/Bash, SQL** | Structural (`structural`) | Shell `source`/`.` includes & functions; SQL `CREATE TABLE/VIEW/FUNCTION/PROCEDURE` & `REFERENCES/JOIN/FROM`. Calls are **not** extracted (`supports_calls=False`). Complexity remains `None`. |
 | **JSON, YAML, TOML, INI** | Manifest (`manifest_only`) | `pyproject.toml`, `requirements*.txt`, `package.json`, and configuration parsing |
 
-> **Important Honesty Note:** The 13 structural adapters perform heuristic, comment- and string-aware structural parsing — **not** full AST or compiler-grade semantic analysis. The 9 newer structural adapters (`Go`, `Rust`, `C#`, `Ruby`, `Kotlin`, `Swift`, `Scala`, `Shell`, `SQL`) currently classify standard-library imports (e.g., `fmt`, `std::fmt`, `System`, `Foundation`) as `external`. See [`docs/LANGUAGE_SUPPORT.md`](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/LANGUAGE_SUPPORT.md) for the complete matrix and benchmark baseline.
+> **Important Honesty Note:** The 13 structural adapters perform heuristic, comment- and string-aware structural parsing — **not** full AST or compiler-grade semantic analysis. The 9 newer structural adapters (`Go`, `Rust`, `C#`, `Ruby`, `Kotlin`, `Swift`, `Scala`, `Shell`, `SQL`) currently classify standard-library imports (e.g., `fmt`, `std::fmt`, `System`, `Foundation`) as `external`. See [`docs/LANGUAGE_SUPPORT.md`](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/LANGUAGE_SUPPORT.md) for the complete matrix and benchmark baseline.
 
 **Framework & API Support:**
 - **Backend routes:** Flask, FastAPI, Django, Express.js, Next.js (App Router & Pages Router).
@@ -276,7 +276,7 @@ Repository (Read-Only)
 
 ## Desktop Companion
 
-An optional Tauri desktop companion is available under [`desktop/`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/desktop). In **1.0.0**, the desktop companion is **Windows-only** and separate from the PyPI `neuroverse` Python distribution. macOS and Linux desktop builds are planned for a future release.
+An optional Tauri desktop companion is available under [`desktop/`](https://github.com/CaptainThunderer/NeuroVerse/tree/python-library/desktop). In **1.0.0**, the desktop companion is **Windows-only** and separate from the PyPI `neuroverse` Python distribution. macOS and Linux desktop builds are planned for a future release.
 
 ---
 
@@ -284,30 +284,30 @@ An optional Tauri desktop companion is available under [`desktop/`](https://gith
 
 Explore ready-to-scan sample repositories included in the repository:
 
-- [`examples/api_fullstack`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/examples/api_fullstack) — Multi-framework Flask + FastAPI + Django + React JS/TS application
-- [`examples/flask_react_app`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/examples/flask_react_app) — Flask backend with React frontend and `pytest` suite
-- [`examples/problem_repo`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/examples/problem_repo) — Deliberate parse errors, undeclared imports, and secret-redaction fixtures
-- [`examples/src_layout_package`](https://github.com/CaptainThunderer/NeuroVerse/tree/main/examples/src_layout_package) — Standard Python `src/` layout package
+- [`examples/api_fullstack`](https://github.com/CaptainThunderer/NeuroVerse/tree/python-library/examples/api_fullstack) — Multi-framework Flask + FastAPI + Django + React JS/TS application
+- [`examples/flask_react_app`](https://github.com/CaptainThunderer/NeuroVerse/tree/python-library/examples/flask_react_app) — Flask backend with React frontend and `pytest` suite
+- [`examples/problem_repo`](https://github.com/CaptainThunderer/NeuroVerse/tree/python-library/examples/problem_repo) — Deliberate parse errors, undeclared imports, and secret-redaction fixtures
+- [`examples/src_layout_package`](https://github.com/CaptainThunderer/NeuroVerse/tree/python-library/examples/src_layout_package) — Standard Python `src/` layout package
 
 ---
 
 ## Documentation Directory
 
-Browse the complete [Documentation Index](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INDEX.md) or jump directly to a guide:
+Browse the complete [Documentation Index](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/INDEX.md) or jump directly to a guide:
 
 | Document | Description |
 | :--- | :--- |
-| [Documentation Index](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INDEX.md) | Categorized hub linking all user, architecture, security, performance, and release guides |
-| [Installation Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/INSTALLATION.md) | Core, `[viz]`, editable development, and offline installation instructions |
-| [Quickstart Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/QUICKSTART.md) | End-to-end first scan, CLI commands, and 3D visualization walkthrough |
-| [Architecture Overview](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/ARCHITECTURE.md) | Pipeline stages, analyzer registry, intelligence modules, and graph model |
-| [Security Model](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/SECURITY.md) | Read-only guarantees, redaction, symlink protections, and local server security |
-| [Performance Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/PERFORMANCE.md) | Scalability benchmarks, incremental SQLite caching, and large-repository tuning |
-| [Language Support Matrix](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/LANGUAGE_SUPPORT.md) | Full AST vs structural vs manifest-only capability matrix, limitations, and polyglot benchmark baseline |
-| [Migration Guide (2.0.0 to 2.1.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/MIGRATION_2_0_TO_2_1.md) | New `LanguageAdapterRegistry`, 9 structural adapters, Schema `1.1` compatibility |
-| [Migration Guide (1.x to 2.0.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/MIGRATION_1_TO_2.md) | 2.0.0 explainability features, flows, path finder, and guided tour |
-| [Migration Guide (0.2.0 to 1.0.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/MIGRATION_0.2_TO_1.0.md) | Schema `1.1` compatibility, new `Project` methods, and analyzer metadata changes |
-| [Troubleshooting](https://github.com/CaptainThunderer/NeuroVerse/blob/main/docs/TROUBLESHOOTING.md) | Solutions for common installation, scanning, and visualization issues |
+| [Documentation Index](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/INDEX.md) | Categorized hub linking all user, architecture, security, performance, and release guides |
+| [Installation Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/INSTALLATION.md) | Core, `[viz]`, editable development, and offline installation instructions |
+| [Quickstart Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/QUICKSTART.md) | End-to-end first scan, CLI commands, and 3D visualization walkthrough |
+| [Architecture Overview](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/ARCHITECTURE.md) | Pipeline stages, analyzer registry, intelligence modules, and graph model |
+| [Security Model](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/SECURITY.md) | Read-only guarantees, redaction, symlink protections, and local server security |
+| [Performance Guide](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/PERFORMANCE.md) | Scalability benchmarks, incremental SQLite caching, and large-repository tuning |
+| [Language Support Matrix](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/LANGUAGE_SUPPORT.md) | Full AST vs structural vs manifest-only capability matrix, limitations, and polyglot benchmark baseline |
+| [Migration Guide (2.0.0 to 2.1.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/MIGRATION_2_0_TO_2_1.md) | New `LanguageAdapterRegistry`, 9 structural adapters, Schema `1.1` compatibility |
+| [Migration Guide (1.x to 2.0.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/MIGRATION_1_TO_2.md) | 2.0.0 explainability features, flows, path finder, and guided tour |
+| [Migration Guide (0.2.0 to 1.0.0)](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/MIGRATION_0.2_TO_1.0.md) | Schema `1.1` compatibility, new `Project` methods, and analyzer metadata changes |
+| [Troubleshooting](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/docs/TROUBLESHOOTING.md) | Solutions for common installation, scanning, and visualization issues |
 
 ---
 
@@ -316,7 +316,7 @@ Browse the complete [Documentation Index](https://github.com/CaptainThunderer/Ne
 - **PyPI:** https://pypi.org/project/neuroverse/
 - **Source Repository:** https://github.com/CaptainThunderer/NeuroVerse
 - **Issue Tracker:** https://github.com/CaptainThunderer/NeuroVerse/issues
-- **Changelog:** https://github.com/CaptainThunderer/NeuroVerse/blob/main/CHANGELOG.md
-- **Contributing:** https://github.com/CaptainThunderer/NeuroVerse/blob/main/CONTRIBUTING.md
-- **Security Policy:** https://github.com/CaptainThunderer/NeuroVerse/blob/main/SECURITY.md
-- **License:** [MIT License](https://github.com/CaptainThunderer/NeuroVerse/blob/main/LICENSE)
+- **Changelog:** https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/CHANGELOG.md
+- **Contributing:** https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/CONTRIBUTING.md
+- **Security Policy:** https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/SECURITY.md
+- **License:** [MIT License](https://github.com/CaptainThunderer/NeuroVerse/blob/python-library/LICENSE)

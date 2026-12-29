@@ -12,7 +12,7 @@ NEUROVERSE operates strictly offline and treats scanned repositories as **untrus
 
 ## Supported Versions
 
-Security fixes target the latest commit on the `main` branch (`0.2.x`).
+Security fixes target the latest commit on the `python-library` branch (`0.2.x`).
 
 ## Reporting a Vulnerability
 
