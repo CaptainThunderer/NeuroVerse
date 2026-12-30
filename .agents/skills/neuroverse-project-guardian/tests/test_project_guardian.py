@@ -810,7 +810,7 @@ class TestV11ContinuityAndGuardianCLI(unittest.TestCase):
             self.assertEqual(by_name["preflight"], "passed")
             self.assertEqual(by_name["scope"], "passed")
             self.assertEqual(by_name["decisions"], "passed")
-            self.assertEqual(by_name["checkpoint"], "skipped")
+            self.assertEqual(by_name["continuity"], "skipped")
 
     def test_init_agents_md_dry_run_create_and_no_overwrite(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -838,6 +838,31 @@ class TestV11ContinuityAndGuardianCLI(unittest.TestCase):
             self.assertEqual(p.read_text(encoding="utf-8"), "hello\n")
             proc = run_cmd(["__nonexistent_guardian_cmd__"], cwd=Path(tmp), timeout=5.0)
             self.assertEqual(proc.returncode, 127)
+
+    def test_continuity_pruning_and_cas_via_guardian_cli(self) -> None:
+        import continuity
+        import guardian
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "prune"
+            _init_repo(repo)
+            for i in range(continuity.MAX_CHECKPOINTS + 3):
+                res = continuity.create_checkpoint(
+                    repo,
+                    agent="antigravity",
+                    task_id="task-long",
+                    goal="Long run",
+                    next_action=f"step {i + 1}",
+                    expected_revision=i,
+                    apply=True,
+                )
+                self.assertTrue(res["ok"], res)
+            cp_dir = continuity.guardian_dir(repo) / "checkpoints"
+            remaining = sorted(cp_dir.glob("cp-*.json"))
+            self.assertEqual(len(remaining), continuity.MAX_CHECKPOINTS)
+            self.assertEqual(guardian.main(["verify", "--repo", str(repo)]), 0)
+            self.assertEqual(guardian.main(["resume", "--repo", str(repo), "--agent", "codex", "--takeover"]), 0)
+            self.assertEqual(guardian.main(["handoff", "--repo", str(repo)]), 0)
 
 
 if __name__ == "__main__":

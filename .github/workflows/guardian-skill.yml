@@ -37,3 +37,5 @@ jobs:
         run: python -m unittest discover -s ".agents/skills/neuroverse-project-guardian/tests" -v
       - name: Run deterministic behaviour evaluations
         run: python .agents/skills/neuroverse-project-guardian/evals/run_evals.py
+      - name: Run cross-agent continuity simulation
+        run: python .agents/skills/neuroverse-project-guardian/evals/cross_agent_sim.py

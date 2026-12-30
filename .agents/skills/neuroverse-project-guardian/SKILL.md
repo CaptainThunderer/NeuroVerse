@@ -26,14 +26,14 @@ Project Guardian is procedural guidance plus deterministic stdlib scripts — **
 
 ## Default Procedure (Proportional 9-Stage Flow)
 
-1. **Orient / bootstrap** — Run `python scripts/guardian.py check --repo .` (or individual `context_check.py` / `git_preflight.py`). Read `NEUROVERSE.md` and `.neuroverse/handoff.md` if present; never invent missing files.
+1. **Resume or orient** — If `.neuroverse/guardian/` exists, run `python scripts/guardian.py resume --repo .` first and read **only** `files_to_read` (no broad rescan). Otherwise run `python scripts/guardian.py check --repo .`; never invent missing files. ([references/cross-agent-continuity.md](references/cross-agent-continuity.md))
 2. **Understand the request** — Confirm the exact outcome and whether full governance is warranted.
 3. **Check prior decisions & constraints** — Before repeating research: `python scripts/decision_ledger.py query --repo . --term "<topic>"`.
 4. **Classify scope** — `on-track`, `adjacent`, `out-of-scope`, `decision-conflict`, or `reprioritization-required`. ([references/scope-drift.md](references/scope-drift.md))
 5. **Plan minimally** — Propose the smallest change respecting approved invariants.
 6. **Execute bounded edits** — Keep changes scoped. Optionally use read-only `neuroverse` CLI (`scan`, `analyze`, `diff-impact`, `deps`, `routes`, `dataflow`, `taint`) when installed. ([references/python-integration.md](references/python-integration.md))
 7. **Validate proportionately** — Run targeted tests, then `python scripts/guardian.py check --repo . --allowed-prefix <path>`.
-8. **Checkpoint / update continuity (with approval)** — Preview `python scripts/checkpoint.py --repo .` (writes `.neuroverse/handoff.md` only with `--apply`, refuses user-edited overwrites without `--force`). For decisions, preview `decision_ledger.py add` (required: `--id`, `--topic`, `--status`, `--rationale`), review the printed JSON line, then append with `--apply`. ([references/decision-continuity.md](references/decision-continuity.md))
+8. **Checkpoint / update continuity (with approval)** — Save a revision-checked checkpoint under `.neuroverse/guardian/` (`guardian.py checkpoint --repo . --apply --expected-revision <rev>` after dry-run preview) and verify with `guardian.py verify --repo .`. For decisions, preview `decision_ledger.py add` (required: `--id`, `--topic`, `--status`, `--rationale`), review the printed JSON line, then append with `--apply`. ([references/decision-continuity.md](references/decision-continuity.md))
 9. **Report & hand off accurately** — State actual commands, exit codes, statuses, limitations, and pending authorizations. Never claim an unverified test, commit, push, merge, or release succeeded.
 
 ## On-Demand Reference Index
@@ -42,6 +42,7 @@ Load **only** the reference needed for the current step:
 
 | Need | Read |
 | :--- | :--- |
+| Cross-agent resume, `.neuroverse/guardian/`, CAS & locking | [references/cross-agent-continuity.md](references/cross-agent-continuity.md) |
 | Proportional 9-stage lifecycle, checkpoints, 5-status contract | [references/lifecycle-and-continuity.md](references/lifecycle-and-continuity.md) |
 | Quick start, adoption, policies, troubleshooting | [references/usage-and-troubleshooting.md](references/usage-and-troubleshooting.md) |
 | 3-layer architecture, trust model, limitations | [references/architecture.md](references/architecture.md) |
@@ -56,7 +57,8 @@ Load **only** the reference needed for the current step:
 
 ## Bundled Scripts (Zero External Dependencies — Python 3.11+ Stdlib)
 
-- `scripts/guardian.py` — Unified CLI (`check`, `context`, `scope`, `decisions`, `checkpoint`, `preflight`, `validate`, `install`).
+- `scripts/guardian.py` — Unified CLI (`resume`, `checkpoint`, `handoff`, `verify`, `check`, `context`, `scope`, `decisions`, `preflight`, `validate`, `install`).
+- `scripts/continuity.py` — Cross-agent revision-checked continuity engine under `.neuroverse/guardian/` (CAS, lock, history pruning, recovery).
 - `scripts/checkpoint.py` — Bounded, secret-redacted session handoff generator (`dry-run` / `--apply` / `--verify`).
 - `scripts/context_check.py` — Context presence, schema validity, unknown markers, `.gitignore` conflicts.
 - `scripts/git_preflight.py` — Lossless `-z` Git status, divergence, secret/artifact heuristics, timeouts (`--json`).

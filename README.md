@@ -12,23 +12,27 @@ AI coding agents build fast — and frequently drift off-milestone, re-debate re
 
 ---
 
-## Quick Start (Existing Repository)
+## Quick Start (Cross-Agent Resume & Existing Repository)
 
 ```powershell
-# 1. Run coordinated read-only checks (context, Git preflight, ledger, checkpoint)
+# 1. Switch agents without rediscovery: resume from .neuroverse/guardian/
+python .agents/skills/neuroverse-project-guardian/scripts/guardian.py resume --repo . --agent codex --takeover
+
+# 2. Save a revision-checked checkpoint before pausing or switching agents (dry-run; add --apply)
+python .agents/skills/neuroverse-project-guardian/scripts/guardian.py checkpoint --repo . `
+  --agent antigravity --task-id task-auth --goal "Fix token refresh" `
+  --completed "Added lock" --unfinished "Add retry test" `
+  --modified "src/auth.py:guard refresh" --test "pytest => 12 passed" `
+  --next-action "Add retry test in tests/test_auth.py" --ref "src/auth.py"
+
+# 3. Verify continuity state, handoff integrity, and Git drift
+python .agents/skills/neuroverse-project-guardian/scripts/guardian.py verify --repo .
+
+# 4. Run coordinated read-only checks (context, Git preflight, ledger, continuity)
 python .agents/skills/neuroverse-project-guardian/scripts/guardian.py check --repo .
-
-# 2. Query prior decisions before repeating research
-python .agents/skills/neuroverse-project-guardian/scripts/decision_ledger.py query --repo . --term "docker"
-
-# 3. Preview a bounded, secret-redacted handoff checkpoint (add --apply to write)
-python .agents/skills/neuroverse-project-guardian/scripts/checkpoint.py --repo . --completed "Fixed auth edge case" --check "pytest -> 42 passed"
-
-# 4. Enforce changed-file scope before committing
-python .agents/skills/neuroverse-project-guardian/scripts/guardian.py check --repo . --allowed-prefix src/auth/ --protected-prefix infra/
 ```
 
-Every `guardian.py check` item reports a standardized status: `passed`, `failed`, `warning`, `skipped`, or `unverified` (`--json` supported).
+Every `guardian.py check` item reports a standardized status: `passed`, `failed`, `warning`, `skipped`, or `unverified` (`--json` supported). See [Cross-Agent Continuity Protocol](.agents/skills/neuroverse-project-guardian/references/cross-agent-continuity.md) for the `.neuroverse/guardian/` format, CAS conflict handling, and crash recovery.
 
 ---
 
@@ -97,7 +101,8 @@ python .agents/skills/neuroverse-project-guardian/scripts/install_adapter.py --i
 
 | Script | Purpose |
 | :--- | :--- |
-| [guardian.py](.agents/skills/neuroverse-project-guardian/scripts/guardian.py) | Unified CLI (`check`, `context`, `scope`, `decisions`, `checkpoint`, `preflight`, `validate`, `install`) with 5-status reporting. |
+| [guardian.py](.agents/skills/neuroverse-project-guardian/scripts/guardian.py) | Unified CLI (`resume`, `checkpoint`, `handoff`, `verify`, `check`, `context`, `scope`, `decisions`, `preflight`, `validate`, `install`). |
+| [continuity.py](.agents/skills/neuroverse-project-guardian/scripts/continuity.py) | Revision-checked cross-agent continuity engine under `.neuroverse/guardian/` (CAS, lock, pruning, recovery, redaction). |
 | [checkpoint.py](.agents/skills/neuroverse-project-guardian/scripts/checkpoint.py) | Bounded (16 KiB), secret-redacted session handoff generator (`dry-run` / atomic `--apply` / `--verify` staleness & integrity). |
 | [context_check.py](.agents/skills/neuroverse-project-guardian/scripts/context_check.py) | Context presence, schema validity, `unknown`/`unverified` markers, `.gitignore` coexistence warnings. |
 | [git_preflight.py](.agents/skills/neuroverse-project-guardian/scripts/git_preflight.py) | Lossless `-z` Git status, divergence, secret/artifact heuristics, timeouts, `--release-check` gating. |
@@ -149,6 +154,7 @@ Cross-platform CI runs on **Ubuntu, Windows, and macOS** (Python `3.11`, `3.12`,
 ## Documentation
 
 - [SKILL.md](.agents/skills/neuroverse-project-guardian/SKILL.md) — Canonical skill instructions
+- [Cross-Agent Continuity Protocol](.agents/skills/neuroverse-project-guardian/references/cross-agent-continuity.md)
 - [Lifecycle & Continuity](.agents/skills/neuroverse-project-guardian/references/lifecycle-and-continuity.md)
 - [Usage, Adoption & Troubleshooting](.agents/skills/neuroverse-project-guardian/references/usage-and-troubleshooting.md)
 - [Architecture & Trust Model](.agents/skills/neuroverse-project-guardian/references/architecture.md)

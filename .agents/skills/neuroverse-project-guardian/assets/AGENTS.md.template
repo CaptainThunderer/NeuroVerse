@@ -25,7 +25,9 @@ Do **not** invoke full Guardian ceremony for casual questions, simple explanatio
 
 ## Quick Checks (Read-Only)
 
+- Resume from last verified checkpoint: `python .agents/skills/neuroverse-project-guardian/scripts/guardian.py resume --repo .`
 - Coordinated check: `python .agents/skills/neuroverse-project-guardian/scripts/guardian.py check --repo .`
+- Verify continuity integrity: `python .agents/skills/neuroverse-project-guardian/scripts/guardian.py verify --repo .`
 - Preflight before/after edits: `python .agents/skills/neuroverse-project-guardian/scripts/git_preflight.py --repo .`
 - Scope check when bounded: `python .agents/skills/neuroverse-project-guardian/scripts/scope_check.py --repo . --allowed-prefix <path>`
 
