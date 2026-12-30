@@ -11,6 +11,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from _io_safe import atomic_write_text  # noqa: E402
+
 VALID_STATUSES = {"accepted", "rejected", "deferred", "superseded"}
 REQUIRED_FIELDS = ("id", "topic", "status", "rationale", "evidence", "date", "reconsider_when")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -339,9 +345,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"DRY RUN (pass --apply to append to {path}):")
             print(line)
             return 0
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(line + "\n")
+        existing_text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+        if existing_text and not existing_text.endswith("\n"):
+            existing_text += "\n"
+        atomic_write_text(path, existing_text + line + "\n")
         print(f"Appended {args.id} to {path}")
         return 0
 

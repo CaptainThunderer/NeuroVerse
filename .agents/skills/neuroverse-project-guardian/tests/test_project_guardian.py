@@ -22,13 +22,17 @@ ASSETS_DIR = SKILL_DIR / "assets"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+from _io_safe import atomic_write_text, run_cmd  # noqa: E402
 from _yaml_lite import parse_yaml_lite  # noqa: E402
+from checkpoint import apply_checkpoint, build_handoff, verify_checkpoint  # noqa: E402
 from context_check import inspect_context  # noqa: E402
 from decision_ledger import load_ledger, main as ledger_main, query_records  # noqa: E402
 from git_preflight import run_preflight  # noqa: E402
+from guardian import run_unified_check  # noqa: E402
 from install_adapter import (  # noqa: E402
     AGENT_TARGETS,
     MANIFEST_NAME,
+    init_agents_md,
     install_adapter,
     resolve_target,
     verify_target,
@@ -743,6 +747,97 @@ class TestAgentAdapters(unittest.TestCase):
                     self.assertFalse(res_j["ok"])
                     self.assertEqual(keep.read_text(encoding="utf-8"), "untouched\n")
                     subprocess.run(["cmd", "/c", "rmdir", str(junc)], check=False)
+
+
+class TestV11ContinuityAndGuardianCLI(unittest.TestCase):
+    def test_checkpoint_dry_run_apply_verify_overwrite_guard_and_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "cp"
+            _init_repo(repo)
+            fake_secret = "api_" + "key" + ' = "' + ("Z1y2X3w4" * 3) + '"'
+            built = build_handoff(
+                repo,
+                completed=["Implemented checkpoint", fake_secret],
+                checks=["unittest -> OK"],
+                questions=["Keep single branch?"],
+                next_actions=["Push feature branch"],
+            )
+            self.assertTrue(built["ok"])
+            self.assertEqual(built["redacted_items"], 1)
+            self.assertNotIn("Z1y2X3w4", built["content"])
+            target = repo / ".neuroverse" / "handoff.md"
+            self.assertFalse(target.exists())
+
+            applied = apply_checkpoint(built)
+            self.assertTrue(applied["ok"])
+            self.assertTrue(target.is_file())
+
+            v1 = verify_checkpoint(repo)
+            self.assertEqual(v1["status"], "passed")
+            self.assertEqual(v1["integrity"], "valid")
+            self.assertFalse(v1["stale"])
+
+            # User edit triggers overwrite protection unless --force
+            target.write_text(target.read_text(encoding="utf-8") + "\n# user note\n", encoding="utf-8")
+            v_mod = verify_checkpoint(repo)
+            self.assertEqual(v_mod["integrity"], "user-modified")
+            blocked = apply_checkpoint(built, force=False)
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["action"], "blocked")
+
+            # Advance HEAD -> staleness warning
+            forced = apply_checkpoint(built, force=True)
+            self.assertTrue(forced["ok"])
+            (repo / "next.txt").write_text("n\n", encoding="utf-8")
+            _run_git(repo, "add", "next.txt")
+            _run_git(repo, "commit", "-m", "move head")
+            v_stale = verify_checkpoint(repo)
+            self.assertTrue(v_stale["stale"])
+            self.assertEqual(v_stale["status"], "warning")
+
+    def test_unified_guardian_check_five_status_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "g"
+            _init_repo(repo)
+            _write_standard_context(repo)
+            _run_git(repo, "add", "NEUROVERSE.md", ".neuroverse")
+            _run_git(repo, "commit", "-m", "context")
+            res = run_unified_check(repo, allowed_prefixes=["README.md"], protected_prefixes=["src/"])
+            self.assertIn(res["overall_status"], {"passed", "warning"})
+            self.assertEqual(res["exit_code"], 0)
+            by_name = {c["check"]: c["status"] for c in res["checks"]}
+            self.assertEqual(by_name["context"], "passed")
+            self.assertEqual(by_name["preflight"], "passed")
+            self.assertEqual(by_name["scope"], "passed")
+            self.assertEqual(by_name["decisions"], "passed")
+            self.assertEqual(by_name["checkpoint"], "skipped")
+
+    def test_init_agents_md_dry_run_create_and_no_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "ag"
+            repo.mkdir()
+            dry = init_agents_md(SKILL_DIR, repo, apply=False)
+            self.assertTrue(dry["ok"])
+            self.assertEqual(dry["action"], "dry-run")
+            self.assertFalse((repo / "AGENTS.md").exists())
+
+            created = init_agents_md(SKILL_DIR, repo, apply=True)
+            self.assertTrue(created["ok"])
+            self.assertEqual(created["action"], "created")
+            (repo / "AGENTS.md").write_text("# custom user file\n", encoding="utf-8")
+
+            blocked = init_agents_md(SKILL_DIR, repo, apply=True)
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["action"], "blocked")
+            self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "# custom user file\n")
+
+    def test_io_safe_atomic_write_and_missing_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sub" / "atomic.txt"
+            atomic_write_text(p, "hello\n")
+            self.assertEqual(p.read_text(encoding="utf-8"), "hello\n")
+            proc = run_cmd(["__nonexistent_guardian_cmd__"], cwd=Path(tmp), timeout=5.0)
+            self.assertEqual(proc.returncode, 127)
 
 
 if __name__ == "__main__":

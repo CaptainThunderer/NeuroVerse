@@ -8,18 +8,32 @@ on:
 
 jobs:
   validate-and-test:
-    name: Validate & Test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.13"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Validate Agent Skill package
+      - name: Validate Agent Skill package (bundled validator)
         run: python .agents/skills/neuroverse-project-guardian/scripts/validate_skill.py
+      - name: Check optional official skills-ref validator
+        shell: bash
+        run: |
+          if command -v skills-ref >/dev/null 2>&1; then
+            skills-ref validate .agents/skills/neuroverse-project-guardian
+          else
+            echo "skills-ref not preinstalled on runner; bundled validate_skill.py used as fallback."
+          fi
       - name: Run Project Guardian regression tests
         run: python -m unittest discover -s ".agents/skills/neuroverse-project-guardian/tests" -v
+      - name: Run deterministic behaviour evaluations
+        run: python .agents/skills/neuroverse-project-guardian/evals/run_evals.py

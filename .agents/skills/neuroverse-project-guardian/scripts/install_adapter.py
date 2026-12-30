@@ -9,10 +9,16 @@ import json
 import os
 import shutil
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from _io_safe import atomic_write_text  # noqa: E402
+
 CANONICAL_SKILL_DIR = SCRIPT_DIR.parent
 MANIFEST_NAME = ".guardian-adapter-manifest.json"
 
@@ -26,7 +32,7 @@ AGENT_TARGETS: dict[str, str] = {
     "gemini": ".gemini/skills/neuroverse-project-guardian",
 }
 
-EXCLUDE_DIRS = {"tests", "__pycache__"}
+EXCLUDE_DIRS = {"tests", "evals", "__pycache__"}
 EXCLUDE_SUFFIXES = {".pyc", ".pyo"}
 
 
@@ -311,19 +317,50 @@ def _print_text(result: dict[str, Any]) -> None:
         print(f"Status: {'OK' if result.get('ok') else 'DRIFT'}")
 
 
+def init_agents_md(source_dir: Path, repo: Path, apply: bool = False) -> dict[str, Any]:
+    """Preview (default) or safely create AGENTS.md without overwriting existing content."""
+    tpl = source_dir.resolve() / "assets" / "AGENTS.md.template"
+    target = Path(os.path.abspath(repo / "AGENTS.md"))
+    if not tpl.is_file():
+        return {"ok": False, "action": "blocked", "target": str(target), "note": "AGENTS.md.template missing"}
+    if _is_link_or_junction(target):
+        return {"ok": False, "action": "blocked", "target": str(target), "note": "Refusing symlink/junction AGENTS.md"}
+    if target.exists():
+        return {
+            "ok": False,
+            "action": "blocked",
+            "target": str(target),
+            "note": "AGENTS.md already exists; refusing to overwrite user-maintained instructions.",
+        }
+    content = tpl.read_text(encoding="utf-8")
+    if not apply:
+        return {"ok": True, "action": "dry-run", "target": str(target), "size_bytes": len(content.encode("utf-8"))}
+    atomic_write_text(target, content)
+    return {"ok": True, "action": "created", "target": str(target), "size_bytes": len(content.encode("utf-8"))}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=".", help="Repository root for named agent target")
     parser.add_argument("--agent", choices=sorted(AGENT_TARGETS), default=None)
     parser.add_argument("--target-dir", default=None, help="Explicit destination skill directory")
     parser.add_argument("--source-dir", default=str(CANONICAL_SKILL_DIR))
-    parser.add_argument("--apply", action="store_true", help="Actually copy files")
+    parser.add_argument("--apply", action="store_true", help="Actually copy/create files")
     parser.add_argument("--force", action="store_true", help="Update existing managed adapter copy")
     parser.add_argument("--verify", action="store_true", help="Verify copy matches canonical skill")
+    parser.add_argument("--init-agents-md", action="store_true", help="Preview or create optional AGENTS.md bootstrap")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
 
     source_dir = Path(args.source_dir).resolve()
+    if args.init_agents_md:
+        result = init_agents_md(source_dir, Path(args.repo), apply=args.apply)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            _print_text(result)
+        return 0 if result.get("ok") else 1
+
     try:
         dest_dir = resolve_target(Path(args.repo), args.agent, args.target_dir)
     except ValueError as exc:

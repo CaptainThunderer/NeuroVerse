@@ -14,6 +14,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from _io_safe import run_cmd  # noqa: E402
 from _yaml_lite import parse_yaml_lite  # noqa: E402
 from decision_ledger import load_ledger  # noqa: E402
 
@@ -78,17 +79,8 @@ def _count_sentinels(value: Any) -> tuple[int, int]:
 
 
 def _is_git_ignored(repo: Path, rel_path: str) -> bool:
-    try:
-        proc = subprocess.run(
-            ["git", "check-ignore", "-q", rel_path],
-            cwd=str(repo),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return proc.returncode == 0
-    except OSError:
-        return False
+    proc = run_cmd(["git", "check-ignore", "-q", rel_path], cwd=repo, timeout=10.0)
+    return proc.returncode == 0
 
 
 def inspect_context(repo: Path) -> dict[str, Any]:

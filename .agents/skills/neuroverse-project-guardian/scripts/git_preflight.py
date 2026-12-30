@@ -7,8 +7,17 @@ import argparse
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from _io_safe import run_cmd  # noqa: E402
+
+MAX_UNTRACKED_SCAN = 2000
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("private-key-header", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
@@ -79,20 +88,7 @@ SENSITIVE_BASENAMES = {
 
 
 def _git(repo: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            ["git", "-c", "core.quotepath=false", *args],
-            cwd=str(repo),
-            capture_output=True,
-            text=True,
-            check=False,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except OSError as exc:
-        return subprocess.CompletedProcess(
-            args=["git", *args], returncode=127, stdout="", stderr=str(exc)
-        )
+    return run_cmd(["git", "-c", "core.quotepath=false", *args], cwd=repo, timeout=15.0)
 
 
 def _in_artifact_dir(rel_path: str) -> bool:
@@ -221,6 +217,7 @@ def run_preflight(
 
     artifact_hits: list[dict[str, str]] = []
     secret_hits: list[dict[str, Any]] = []
+    scan_truncated = False
 
     if check_artifacts:
         for rel in sorted(changed_all):
@@ -239,10 +236,15 @@ def run_preflight(
                 diff_proc = _git(root, diff_args)
                 if diff_proc.returncode == 0:
                     secret_hits.extend(_scan_diff_output(diff_proc.stdout))
+        scanned = 0
         for rel in sorted(untracked):
             if _in_artifact_dir(rel):
                 # Already reported in artifact_hits; avoid stalling on node_modules/build trees.
                 continue
+            if scanned >= MAX_UNTRACKED_SCAN:
+                scan_truncated = True
+                break
+            scanned += 1
             fpath = root / rel
             try:
                 if fpath.is_symlink():
@@ -272,6 +274,8 @@ def run_preflight(
         warnings.append(f"Artifact/sensitive filenames detected: {len(artifact_hits)}")
     if secret_hits:
         warnings.append(f"Potential secret patterns detected: {len(secret_hits)}")
+    if scan_truncated:
+        warnings.append(f"Untracked secret scan capped at {MAX_UNTRACKED_SCAN} files")
 
     release_ready: bool | None = None
     release_blockers: list[str] = []

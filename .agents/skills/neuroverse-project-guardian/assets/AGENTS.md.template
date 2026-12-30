@@ -1,0 +1,32 @@
+# Agent Instructions (Optional Project Guardian Bootstrap)
+
+> Copy this file to your repository root as `AGENTS.md` only if you do not already have one.
+> Safe preview / create:
+> `python .agents/skills/neuroverse-project-guardian/scripts/install_adapter.py --init-agents-md --repo .`
+> (Add `--apply` to create; never overwrites an existing `AGENTS.md`.)
+
+## When to Use Project Guardian
+
+Use `.agents/skills/neuroverse-project-guardian/SKILL.md` when:
+- Starting a non-trivial engineering session or orienting in this repository.
+- Evaluating whether a requested change fits the active milestone and constraints.
+- Making architectural decisions or checking whether a topic was previously decided.
+- Preparing commits, pushes, tags, releases, or cross-agent handoffs.
+
+Do **not** invoke full Guardian ceremony for casual questions, simple explanations, or trivial single-line edits that do not touch architecture, scope boundaries, or Git history.
+
+## Where Project Context Lives
+
+- Overview: `NEUROVERSE.md` (if present)
+- Latest handoff: `.neuroverse/handoff.md` (if present; verify with `scripts/checkpoint.py --verify`)
+- Current state: `.neuroverse/current-state.yaml` (if present)
+- Decision ledger: `.neuroverse/decisions.jsonl` (query before re-researching)
+- Permissions: `.neuroverse/permissions.yaml` (defaults: read-only Git allowed; commit/push/tag/release require explicit confirmation; force-push and discarding uncommitted work denied)
+
+## Quick Checks (Read-Only)
+
+- Coordinated check: `python .agents/skills/neuroverse-project-guardian/scripts/guardian.py check --repo .`
+- Preflight before/after edits: `python .agents/skills/neuroverse-project-guardian/scripts/git_preflight.py --repo .`
+- Scope check when bounded: `python .agents/skills/neuroverse-project-guardian/scripts/scope_check.py --repo . --allowed-prefix <path>`
+
+> Note: Not every AI coding agent executes automatic session-start hooks. These instructions guide compatible agents that read `AGENTS.md` or `.agents/skills/`.
