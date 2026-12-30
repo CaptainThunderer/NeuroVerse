@@ -55,10 +55,13 @@ All four commands support `--json`.
 
 ## Shared State Integrity
 
-- **Schema versioned:** `schema_version: "1.0"` on `state.json`, `index.json`, and every `cp-XXXX.json`.
+- **Schema versioned (strict):** `schema_version: "1.0"` validated on `state.json`, `index.json`, and every `cp-XXXX.json`. Unknown/future versions fail closed — never silently downgraded or treated as empty state.
+- **Safe recovery (`guardian.py recover`):** Reconstructs derived `index.json`, `state.json`, and `handoff.md` from independently verified immutable snapshots sorted by numeric revision (dry-run by default; `--apply` to rebuild). Malformed `state.json` or `index.json` blocks new checkpoint creation so revisions are never reset to `0`.
+- **Path & ID containment:** Strict `cp-NNNN` ID format matched to filename and numeric revision; symlink/junction/traversal paths rejected on read, write, recovery, and pruning.
 - **Compare-and-swap (CAS):** `--expected-revision N` blocks stale writers from silently overwriting newer checkpoints (`action: "conflict"`).
-- **Exclusive advisory lock:** `O_CREAT | O_EXCL` `.lock` file with 30-second stale-lock recovery prevents concurrent write interleaving.
-- **Atomic writes & bounded history:** `atomic_write_text` (`fsync` + `os.replace`) for every file; history pruned to `MAX_CHECKPOINTS = 20`.
-- **Crash recovery:** If the newest checkpoint is corrupted or missing, `resume` / `verify` walks backward through `index.json` to recover the most recent valid snapshot and reports a warning.
-- **Secret redaction:** Every text field is checked against `git_preflight._match_secret_label` before persistence; raw credentials are never saved.
-- **Advisory ownership:** `session_owner` tracks the active agent; incoming agents take over explicitly via `--agent <name> --takeover`.
+- **Exclusive advisory lock:** `O_CREAT | O_EXCL` `.lock` file with token-checked 30-second stale-lock recovery coordinates Guardian metadata writes (it does **not** prevent two agents from editing application source files simultaneously).
+- **Atomic writes & crash safety:** Write order is snapshot → index → state → handoff, each using `fsync` + `os.replace`. Failures return `action: "partial"` with exact completed/failed steps; orphan snapshots newer than `state.json` are detected and recovered cleanly. History is pruned to `MAX_CHECKPOINTS = 20` only using validated IDs.
+- **Complete secret redaction:** Every persisted field (including `project`, `decision_refs.topic`, `modified_files.path/reason`, `tests.command/outcome`, `blockers`, `open_questions`, `relevant_files`, and `git.branch`) passes through centralized heuristic sanitization without modifying original `decisions.jsonl`.
+- **Integrity marker honesty:** The SHA-256 marker inside `handoff.md` is an **integrity/corruption check** preventing accidental overwrites of user edits — not proof of cryptographic authenticity against a malicious editor.
+- **Advisory ownership:** `session_owner` tracks the active agent (advisory, not an OS-enforced lock); incoming agents take over explicitly via `--agent <name> --takeover`.
+- **Legacy compatibility:** Existing single-file `.neuroverse/handoff.md` files are detected by `resume` and remain inspectable via `scripts/checkpoint.py --verify`.

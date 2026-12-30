@@ -278,11 +278,12 @@ def _handle_handoff(argv: list[str]) -> int:
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     gdir = continuity.guardian_dir(Path(args.repo))
-    cp, warnings = continuity._find_latest_valid_checkpoint(gdir)
-    if cp is None:
-        err = {"ok": False, "status": "failed", "reason": "No valid checkpoint found", "warnings": warnings}
+    valid, warnings, hard_errors = continuity._scan_all_snapshots(gdir)
+    if not valid:
+        err = {"ok": False, "status": "failed", "reason": "No valid checkpoint found", "warnings": warnings, "errors": hard_errors}
         print(json.dumps(err, indent=2) if args.json else f"ERROR: {err['reason']}")
         return 1
+    cp = valid[-1]
     md = continuity.render_handoff_markdown(cp)
     if args.apply:
         ok, info = continuity._write_handoff_safe(gdir, md, force=args.force)
@@ -294,6 +295,29 @@ def _handle_handoff(argv: list[str]) -> int:
     else:
         print(md)
     return 0
+
+
+def _handle_recover(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="guardian recover")
+    p.add_argument("--repo", default=".")
+    p.add_argument("--apply", action="store_true", help="Rebuild derived index.json, state.json, and handoff.md")
+    p.add_argument("--force-handoff", action="store_true", help="Overwrite user-edited handoff.md")
+    p.add_argument("--json", action="store_true")
+    args = p.parse_args(argv)
+    res = continuity.recover_continuity(Path(args.repo), apply=args.apply, force_handoff=args.force_handoff)
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"Recover Action: {res.get('action')}")
+        if res.get("recovered_checkpoint"):
+            print(f"Latest valid snapshot: {res['recovered_checkpoint']} (rev {res['recovered_revision']}, {res.get('valid_snapshot_count')} valid)")
+        if res.get("note"):
+            print(f"Note: {res['note']}")
+        for e in res.get("errors", []):
+            print(f"  ERROR: {e}")
+        for w in res.get("warnings", []):
+            print(f"  WARN: {w}")
+    return 0 if res.get("ok") else 1
 
 
 def _handle_verify(argv: list[str]) -> int:
@@ -316,7 +340,7 @@ def _handle_verify(argv: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("check", "resume", "checkpoint", "handoff", "verify", "context", "scope", "decisions", "preflight", "validate", "install"):
+    for name in ("check", "resume", "checkpoint", "handoff", "verify", "recover", "context", "scope", "decisions", "preflight", "validate", "install"):
         sub.add_parser(name, add_help=False)
 
     raw_args = list(sys.argv[1:] if argv is None else argv)
@@ -350,6 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         "checkpoint": _handle_checkpoint,
         "handoff": _handle_handoff,
         "verify": _handle_verify,
+        "recover": _handle_recover,
         "context": context_check.main,
         "scope": scope_check.main,
         "decisions": decision_ledger.main,

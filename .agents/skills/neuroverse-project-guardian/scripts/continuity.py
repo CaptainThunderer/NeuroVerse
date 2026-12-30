@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Cross-agent, revision-checked continuity engine under `.neuroverse/guardian/`.
+"""Hardened, cross-agent continuity engine under `.neuroverse/guardian/`.
 
-Stores vendor-neutral, bounded, atomic continuity state without touching
-`.neuroverse/history.db` or relying on private agent transcripts.
+Guarantees:
+- Explicit schema validation (rejects unknown/future versions; never silently migrates)
+- Strict checkpoint ID & symlink/traversal containment
+- Safe state.json & index.json recovery from immutable snapshots (never resets revisions)
+- Centralized secret redaction across every persisted field (never modifies decisions.jsonl)
+- Advisory exclusive locking with stale-lock recovery + CAS revision checks
+- Atomic writes with partial-failure reporting & crash recovery
+- Preserves `.neuroverse/history.db` and legacy `.neuroverse/handoff.md` untouched
 """
 
 from __future__ import annotations
@@ -13,8 +19,10 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -28,9 +36,11 @@ from decision_ledger import load_ledger  # noqa: E402
 from git_preflight import _match_secret_label, run_preflight  # noqa: E402
 
 SCHEMA_VERSION = "1.0"
+SUPPORTED_SCHEMA_VERSIONS = frozenset({"1.0"})
 MAX_CHECKPOINTS = 20
 MAX_HANDOFF_BYTES = 16_384
 STALE_LOCK_SECONDS = 30.0
+CHECKPOINT_ID_RE = re.compile(r"^cp-(\d{4,})$")
 MARKER_RE = re.compile(r"<!--\s*guardian-handoff-sha256:\s*([0-9a-f]{64})\s*-->")
 
 
@@ -46,18 +56,61 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 
 
-def _redact(text: str) -> tuple[str, bool]:
-    if _match_secret_label(text):
-        return "[REDACTED — matched secret heuristic]", True
-    return text.strip(), False
+def _is_link_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        if hasattr(path, "is_junction") and path.is_junction():
+            return True
+        st = os.lstat(path)
+        attrs = getattr(st, "st_file_attributes", 0)
+        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        return bool(attrs & reparse)
+    except OSError:
+        return False
+
+
+def _is_valid_int_revision(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 1
+
+
+def _parse_checkpoint_id(cp_id: Any) -> int | None:
+    if not isinstance(cp_id, str):
+        return None
+    m = CHECKPOINT_ID_RE.fullmatch(cp_id)
+    if not m:
+        return None
+    rev = int(m.group(1))
+    return rev if rev >= 1 else None
+
+
+def _safe_checkpoint_path(cp_dir: Path, cp_id: Any) -> Path:
+    """Validate checkpoint ID strictly and verify resolved path stays inside cp_dir."""
+    rev = _parse_checkpoint_id(cp_id)
+    if rev is None or cp_id != f"cp-{rev:04d}":
+        raise ValueError(f"Invalid checkpoint ID: {cp_id!r} (expected format 'cp-NNNN')")
+    if _is_link_or_junction(cp_dir):
+        raise ValueError(f"Refusing symlink/junction checkpoints directory: {cp_dir}")
+    resolved_dir = cp_dir.resolve()
+    candidate = cp_dir / f"{cp_id}.json"
+    if _is_link_or_junction(candidate):
+        raise ValueError(f"Refusing symlink/junction checkpoint file: {cp_id}.json")
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(resolved_dir)
+    except ValueError as exc:
+        raise ValueError(f"Checkpoint path escapes checkpoints directory: {cp_id!r}") from exc
+    return candidate
 
 
 def _read_json(path: Path) -> Any:
+    if _is_link_or_junction(path):
+        raise ValueError(f"Refusing symlink/junction file: {path.name}")
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 def _read_yaml_safe(path: Path) -> dict[str, Any]:
-    if not path.is_file():
+    if not path.is_file() or _is_link_or_junction(path):
         return {}
     try:
         data = parse_yaml_lite(path.read_text(encoding="utf-8-sig"))
@@ -66,61 +119,73 @@ def _read_yaml_safe(path: Path) -> dict[str, Any]:
         return {}
 
 
+class _Redactor:
+    """Centralized secret sanitizer counting redacted fields without exposing raw values."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def text(self, val: Any, fallback: str = "unknown") -> str:
+        if val is None or val == "":
+            return fallback
+        s = str(val)
+        if _match_secret_label(s):
+            self.count += 1
+            return "[REDACTED — matched secret heuristic]"
+        return s.strip()
+
+    def text_list(self, items: list[Any] | None) -> list[str]:
+        out: list[str] = []
+        for raw in items or []:
+            s = str(raw)
+            if _match_secret_label(s):
+                self.count += 1
+                out.append("[REDACTED — matched secret heuristic]")
+            elif s.strip():
+                out.append(s.strip())
+        return out
+
+
 @contextlib.contextmanager
 def _acquire_lock(gdir: Path, timeout: float = 5.0) -> Iterator[None]:
-    """Short-lived exclusive lock file preventing concurrent agent write corruption."""
+    """Short-lived advisory lock coordinating Guardian metadata writes (not source edits)."""
+    if _is_link_or_junction(gdir):
+        raise ValueError(f"Refusing symlink/junction guardian directory: {gdir}")
     gdir.mkdir(parents=True, exist_ok=True)
     lock_path = gdir / ".lock"
+    token = f"{os.getpid()}:{uuid.uuid4().hex}"
     deadline = time.monotonic() + timeout
     fd: int | None = None
     while fd is None:
         try:
             fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, f"{os.getpid()} {time.time()}\n".encode("ascii"))
+            os.write(fd, f"{token}:{time.time():.6f}\n".encode("ascii"))
+            os.fsync(fd)
         except FileExistsError:
-            # Recover stale lock left by a crashed session.
             try:
+                before_text = lock_path.read_text(encoding="ascii", errors="replace")
                 age = time.time() - lock_path.stat().st_mtime
                 if age > STALE_LOCK_SECONDS:
-                    lock_path.unlink(missing_ok=True)
-                    continue
+                    # Re-check token before removing so we never unlink a freshly replaced lock.
+                    if lock_path.read_text(encoding="ascii", errors="replace") == before_text:
+                        lock_path.unlink(missing_ok=True)
+                        continue
             except OSError:
                 pass
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Could not acquire continuity lock: {lock_path}") from None
-            time.sleep(0.05)
+            time.sleep(0.03)
     try:
         yield
     finally:
         if fd is not None:
             os.close(fd)
         try:
-            lock_path.unlink(missing_ok=True)
+            # Remove only if we still own the lock token.
+            if lock_path.is_file() and lock_path.read_text(encoding="ascii", errors="replace").startswith(token):
+                lock_path.unlink(missing_ok=True)
         except OSError:
             pass
-
-
-def _parse_modified_entries(items: list[str] | None) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
-    for raw in items or []:
-        if ":" in raw:
-            p, _, note = raw.partition(":")
-            out.append({"path": p.strip().replace("\\", "/"), "reason": note.strip()})
-        else:
-            out.append({"path": raw.strip().replace("\\", "/"), "reason": "modified"})
-    return [e for e in out if e["path"]]
-
-
-def _parse_test_entries(items: list[str] | None) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
-    for raw in items or []:
-        # Format: "cmd => outcome" or plain string
-        if "=>" in raw:
-            cmd, _, outcome = raw.partition("=>")
-            out.append({"command": cmd.strip(), "outcome": outcome.strip()})
-        else:
-            out.append({"command": raw.strip(), "outcome": "recorded"})
-    return [e for e in out if e["command"]]
 
 
 def _checkpoint_payload_digest(cp: dict[str, Any]) -> str:
@@ -128,70 +193,273 @@ def _checkpoint_payload_digest(cp: dict[str, Any]) -> str:
     return _digest(json.dumps(clone, sort_keys=True, ensure_ascii=False))
 
 
-def _validate_checkpoint_obj(cp: Any) -> list[str]:
-    if not isinstance(cp, dict):
-        return ["checkpoint is not a JSON object"]
-    required = (
-        "schema_version", "checkpoint_id", "revision", "timestamp", "task_id",
-        "goal", "next_action", "git", "completed_items", "unfinished_items", "sha256",
-    )
-    errs = [f"missing field '{k}'" for k in required if k not in cp]
-    if errs:
+def _check_schema_version(obj: dict[str, Any], label: str) -> str | None:
+    if "schema_version" not in obj:
+        return f"{label}: missing required 'schema_version'"
+    ver = obj["schema_version"]
+    if not isinstance(ver, str) or ver not in SUPPORTED_SCHEMA_VERSIONS:
+        return (
+            f"{label}: unsupported schema_version {ver!r} "
+            f"(supported: {sorted(SUPPORTED_SCHEMA_VERSIONS)}). "
+            "Do not downgrade automatically; inspect with a matching Guardian version."
+        )
+    return None
+
+
+def _validate_state_obj(st: Any) -> list[str]:
+    if not isinstance(st, dict):
+        return ["state.json: root must be a JSON object"]
+    errs: list[str] = []
+    ver_err = _check_schema_version(st, "state.json")
+    if ver_err:
+        return [ver_err]
+    for key in ("task_id", "goal", "next_action", "updated_at"):
+        if not isinstance(st.get(key), str) or not st[key].strip():
+            errs.append(f"state.json: '{key}' must be a non-empty string")
+    rev = st.get("revision")
+    if not _is_valid_int_revision(rev):
+        errs.append(f"state.json: 'revision' must be a positive integer, got {rev!r}")
+    latest = st.get("latest_checkpoint")
+    if _parse_checkpoint_id(latest) is None or (_is_valid_int_revision(rev) and latest != f"cp-{rev:04d}"):
+        errs.append(
+            f"state.json: 'latest_checkpoint' ({latest!r}) must match revision {rev!r} ('cp-NNNN')"
+        )
+    owner = st.get("session_owner")
+    if owner is not None:
+        if not isinstance(owner, dict) or not isinstance(owner.get("agent"), str) or not isinstance(owner.get("acquired_at"), str):
+            errs.append("state.json: 'session_owner' must be an object with string 'agent' and 'acquired_at'")
+    return errs
+
+
+def _validate_index_obj(idx: Any) -> list[str]:
+    if not isinstance(idx, dict):
+        return ["index.json: root must be a JSON object"]
+    ver_err = _check_schema_version(idx, "index.json")
+    if ver_err:
+        return [ver_err]
+    errs: list[str] = []
+    mc = idx.get("max_checkpoints")
+    if not isinstance(mc, int) or isinstance(mc, bool) or mc < 1:
+        errs.append("index.json: 'max_checkpoints' must be a positive integer")
+    entries = idx.get("entries")
+    if not isinstance(entries, list):
+        errs.append("index.json: 'entries' must be a list")
         return errs
-    if _checkpoint_payload_digest(cp) != cp.get("sha256"):
+    seen_revs: set[int] = set()
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            errs.append(f"index.json: entry {i} must be an object")
+            continue
+        cp_id = entry.get("checkpoint_id")
+        rev = entry.get("revision")
+        parsed_rev = _parse_checkpoint_id(cp_id)
+        if parsed_rev is None:
+            errs.append(f"index.json: entry {i} has invalid checkpoint_id {cp_id!r}")
+            continue
+        if not _is_valid_int_revision(rev) or rev != parsed_rev or cp_id != f"cp-{rev:04d}":
+            errs.append(f"index.json: entry {i} checkpoint_id {cp_id!r} mismatches revision {rev!r}")
+            continue
+        if rev in seen_revs:
+            errs.append(f"index.json: duplicate revision {rev}")
+        seen_revs.add(rev)
+        if not isinstance(entry.get("timestamp"), str):
+            errs.append(f"index.json: entry {i} missing string 'timestamp'")
+    return errs
+
+
+def _validate_checkpoint_obj(cp: Any, expected_id: str | None = None) -> list[str]:
+    if not isinstance(cp, dict):
+        return ["checkpoint root must be a JSON object"]
+    ver_err = _check_schema_version(cp, expected_id or "checkpoint")
+    if ver_err:
+        return [ver_err]
+    errs: list[str] = []
+    cp_id = cp.get("checkpoint_id")
+    rev = cp.get("revision")
+    parsed_rev = _parse_checkpoint_id(cp_id)
+    if parsed_rev is None:
+        errs.append(f"invalid checkpoint_id {cp_id!r}")
+    if not _is_valid_int_revision(rev):
+        errs.append(f"invalid revision {rev!r}")
+    elif parsed_rev is not None and (rev != parsed_rev or cp_id != f"cp-{rev:04d}"):
+        errs.append(f"checkpoint_id {cp_id!r} does not match revision {rev}")
+    if expected_id is not None and cp_id != expected_id:
+        errs.append(f"filename ID {expected_id!r} does not match checkpoint_id {cp_id!r}")
+
+    prev = cp.get("prev_checkpoint")
+    if prev is not None:
+        prev_rev = _parse_checkpoint_id(prev)
+        if prev_rev is None:
+            errs.append(f"invalid prev_checkpoint {prev!r}")
+        elif _is_valid_int_revision(rev) and prev_rev >= rev:
+            errs.append(f"prev_checkpoint {prev!r} must precede revision {rev}")
+
+    for sfield in ("timestamp", "project", "task_id", "agent", "milestone", "goal", "next_action"):
+        if not isinstance(cp.get(sfield), str) or not cp[sfield].strip():
+            errs.append(f"'{sfield}' must be a non-empty string")
+    for lfield in ("acceptance_criteria", "completed_items", "unfinished_items", "blockers", "open_questions", "relevant_files"):
+        val = cp.get(lfield)
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            errs.append(f"'{lfield}' must be a list of strings")
+
+    for d_item in cp.get("decision_refs", []) if isinstance(cp.get("decision_refs"), list) else [None]:
+        if not isinstance(d_item, dict) or not all(isinstance(d_item.get(k), str) for k in ("id", "status", "topic")):
+            errs.append("'decision_refs' entries must be objects with string id/status/topic")
+            break
+    if not isinstance(cp.get("decision_refs"), list):
+        errs.append("'decision_refs' must be a list")
+
+    for m_item in cp.get("modified_files", []) if isinstance(cp.get("modified_files"), list) else [None]:
+        if not isinstance(m_item, dict) or not all(isinstance(m_item.get(k), str) for k in ("path", "reason")):
+            errs.append("'modified_files' entries must be objects with string path/reason")
+            break
+    if not isinstance(cp.get("modified_files"), list):
+        errs.append("'modified_files' must be a list")
+
+    for t_item in cp.get("tests", []) if isinstance(cp.get("tests"), list) else [None]:
+        if not isinstance(t_item, dict) or not all(isinstance(t_item.get(k), str) for k in ("command", "outcome")):
+            errs.append("'tests' entries must be objects with string command/outcome")
+            break
+    if not isinstance(cp.get("tests"), list):
+        errs.append("'tests' must be a list")
+
+    git_obj = cp.get("git")
+    if not isinstance(git_obj, dict):
+        errs.append("'git' must be an object")
+    else:
+        if not isinstance(git_obj.get("branch"), str):
+            errs.append("'git.branch' must be a string")
+        if not isinstance(git_obj.get("dirty"), bool):
+            errs.append("'git.dirty' must be a boolean")
+        for gkey in ("staged", "unstaged", "untracked", "conflicts", "changed_files"):
+            if not isinstance(git_obj.get(gkey), list):
+                errs.append(f"'git.{gkey}' must be a list")
+
+    if not isinstance(cp.get("sha256"), str):
+        errs.append("missing string 'sha256'")
+    elif not errs and _checkpoint_payload_digest(cp) != cp["sha256"]:
         errs.append("checkpoint sha256 mismatch (corrupted or tampered)")
     return errs
 
 
-def _load_index(gdir: Path) -> dict[str, Any]:
-    idx_path = gdir / "checkpoints" / "index.json"
-    if not idx_path.is_file():
-        return {"schema_version": SCHEMA_VERSION, "max_checkpoints": MAX_CHECKPOINTS, "entries": []}
-    data = _read_json(idx_path)
-    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-        raise ValueError("checkpoints/index.json is malformed")
-    return data
+def _scan_all_snapshots(gdir: Path) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """Independently scan and validate all cp-*.json snapshots sorted by numeric revision.
 
-
-def _load_state(gdir: Path) -> dict[str, Any] | None:
-    st_path = gdir / "state.json"
-    if not st_path.is_file():
-        return None
-    data = _read_json(st_path)
-    if not isinstance(data, dict):
-        raise ValueError("state.json is malformed")
-    return data
-
-
-def _find_latest_valid_checkpoint(gdir: Path) -> tuple[dict[str, Any] | None, list[str]]:
-    """Recover the most recent valid checkpoint, skipping corrupted tail entries."""
-    warnings: list[str] = []
+    Returns (valid_snapshots_sorted, warnings, hard_errors).
+    """
     cp_dir = gdir / "checkpoints"
-    if not cp_dir.is_dir():
-        return None, warnings
-    try:
-        idx = _load_index(gdir)
-        candidates = [str(e["checkpoint_id"]) for e in reversed(idx.get("entries", [])) if isinstance(e, dict) and "checkpoint_id" in e]
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        warnings.append(f"index.json unreadable ({exc}); scanning checkpoints directory")
-        candidates = sorted((p.stem for p in cp_dir.glob("cp-*.json")), reverse=True)
+    valid: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    hard_errors: list[str] = []
+    if not cp_dir.exists():
+        return valid, warnings, hard_errors
+    if _is_link_or_junction(cp_dir) or not cp_dir.is_dir():
+        return valid, warnings, [f"checkpoints path is unsafe or not a directory: {cp_dir}"]
 
-    for cp_id in candidates:
-        cp_path = cp_dir / f"{cp_id}.json"
-        if not cp_path.is_file():
-            warnings.append(f"checkpoint {cp_id} missing on disk")
+    by_rev: dict[int, list[str]] = {}
+    for entry in sorted(cp_dir.iterdir(), key=lambda p: p.name):
+        if entry.name == "index.json":
+            continue
+        if not entry.name.endswith(".json"):
+            continue
+        if _is_link_or_junction(entry):
+            hard_errors.append(f"Unsafe symlink/junction checkpoint entry skipped: {entry.name}")
+            continue
+        stem = entry.stem
+        try:
+            safe_path = _safe_checkpoint_path(cp_dir, stem)
+        except ValueError as exc:
+            warnings.append(f"Ignored invalid checkpoint filename {entry.name!r}: {exc}")
             continue
         try:
-            cp = _read_json(cp_path)
+            cp = _read_json(safe_path)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            warnings.append(f"checkpoint {cp_id} unreadable ({exc}); trying earlier checkpoint")
+            warnings.append(f"checkpoint {stem} unreadable ({exc})")
             continue
-        errs = _validate_checkpoint_obj(cp)
+        errs = _validate_checkpoint_obj(cp, expected_id=stem)
         if errs:
-            warnings.append(f"checkpoint {cp_id} invalid ({'; '.join(errs)}); trying earlier checkpoint")
+            if any("unsupported schema_version" in e for e in errs):
+                hard_errors.extend(errs)
+            else:
+                warnings.append(f"checkpoint {stem} invalid ({'; '.join(errs)})")
             continue
-        return cp, warnings
-    return None, warnings
+        rev = cp["revision"]
+        by_rev.setdefault(rev, []).append(cp["checkpoint_id"])
+        valid.append(cp)
+
+    for rev, ids in by_rev.items():
+        if len(ids) > 1:
+            hard_errors.append(f"Duplicate checkpoint revision {rev}: {ids}")
+
+    valid.sort(key=lambda c: c["revision"])
+    # Check predecessor links where target exists in valid set or flag broken link.
+    valid_ids = {c["checkpoint_id"] for c in valid}
+    min_rev = valid[0]["revision"] if valid else 0
+    for cp in valid:
+        prev = cp.get("prev_checkpoint")
+        if prev is None:
+            continue
+        prev_rev = _parse_checkpoint_id(prev)
+        if prev not in valid_ids and prev_rev is not None and prev_rev >= min_rev:
+            warnings.append(f"checkpoint {cp['checkpoint_id']} has broken predecessor link '{prev}'")
+    return valid, warnings, hard_errors
+
+
+def _load_and_validate_state(gdir: Path) -> tuple[dict[str, Any] | None, list[str], bool]:
+    """Return (state_or_none, errors, is_unsupported_version)."""
+    st_path = gdir / "state.json"
+    if not st_path.exists():
+        return None, [], False
+    try:
+        st = _read_json(st_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        return None, [f"state.json unreadable/malformed: {exc}"], False
+    errs = _validate_state_obj(st)
+    unsupported = any("unsupported schema_version" in e for e in errs)
+    return (None if errs else st), errs, unsupported
+
+
+def _load_and_validate_index(gdir: Path) -> tuple[dict[str, Any] | None, list[str], bool]:
+    idx_path = gdir / "checkpoints" / "index.json"
+    if not idx_path.exists():
+        return None, [], False
+    try:
+        idx = _read_json(idx_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        return None, [f"index.json unreadable/malformed: {exc}"], False
+    errs = _validate_index_obj(idx)
+    unsupported = any("unsupported schema_version" in e for e in errs)
+    return (None if errs else idx), errs, unsupported
+
+
+def _parse_modified_entries(items: list[str] | None, red: _Redactor) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for raw in items or []:
+        if ":" in raw:
+            p, _, note = raw.partition(":")
+            path_clean = red.text(p.replace("\\", "/"), "")
+            note_clean = red.text(note, "modified")
+        else:
+            path_clean = red.text(raw.replace("\\", "/"), "")
+            note_clean = "modified"
+        if path_clean:
+            out.append({"path": path_clean, "reason": note_clean})
+    return out
+
+
+def _parse_test_entries(items: list[str] | None, red: _Redactor) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for raw in items or []:
+        if "=>" in raw:
+            cmd, _, outcome = raw.partition("=>")
+            cmd_clean = red.text(cmd, "")
+            out_clean = red.text(outcome, "recorded")
+        else:
+            cmd_clean = red.text(raw, "")
+            out_clean = "recorded"
+        if cmd_clean:
+            out.append({"command": cmd_clean, "outcome": out_clean})
+    return out
 
 
 def render_handoff_markdown(cp: dict[str, Any]) -> str:
@@ -257,8 +525,8 @@ def _write_handoff_safe(gdir: Path, markdown: str, force: bool = False) -> tuple
         return False, f"Handoff exceeds {MAX_HANDOFF_BYTES} bytes ({len(encoded)} bytes)"
     target = gdir / "handoff.md"
     if target.exists():
-        if target.is_symlink() or not target.is_file():
-            return False, "handoff.md is a symlink or non-file"
+        if _is_link_or_junction(target) or not target.is_file():
+            return False, "handoff.md is a symlink/junction or non-file"
         existing = target.read_text(encoding="utf-8-sig")
         m = MARKER_RE.search(existing)
         if not m and not force:
@@ -267,6 +535,30 @@ def _write_handoff_safe(gdir: Path, markdown: str, force: bool = False) -> tuple
             return False, "handoff.md was edited by user; pass --force to replace"
     atomic_write_text(target, markdown)
     return True, str(target)
+
+
+def _index_entry_from_cp(cp: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "checkpoint_id": cp["checkpoint_id"],
+        "revision": cp["revision"],
+        "timestamp": cp["timestamp"],
+        "agent": cp["agent"],
+        "task_id": cp["task_id"],
+        "head": cp["git"]["head"],
+    }
+
+
+def _state_from_cp(cp: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "revision": cp["revision"],
+        "task_id": cp["task_id"],
+        "goal": cp["goal"],
+        "next_action": cp["next_action"],
+        "latest_checkpoint": cp["checkpoint_id"],
+        "updated_at": cp["timestamp"],
+        "session_owner": {"agent": cp["agent"], "acquired_at": cp["timestamp"]},
+    }
 
 
 def create_checkpoint(
@@ -295,51 +587,27 @@ def create_checkpoint(
     roadmap_yaml = _read_yaml_safe(nv / "roadmap.yaml")
     pf = run_preflight(repo, check_secrets=False, check_artifacts=False)
 
-    redacted_count = 0
+    red = _Redactor()
 
-    def r_str(val: str | None, fallback: str = "unknown") -> str:
-        nonlocal redacted_count
-        if not val:
-            return fallback
-        clean, was = _redact(val)
-        if was:
-            redacted_count += 1
-        return clean
-
-    def r_list(items: list[str] | None) -> list[str]:
-        nonlocal redacted_count
-        out: list[str] = []
-        for raw in items or []:
-            clean, was = _redact(str(raw))
-            if was:
-                redacted_count += 1
-            if clean:
-                out.append(clean)
-        return out
-
-    # Auto-reference recent decisions from existing durable ledger (no rewriting).
+    # Auto-reference recent decisions from durable ledger with FULL redaction (read-only on ledger).
     dec_refs: list[dict[str, str]] = []
     ledger_path = nv / "decisions.jsonl"
     if ledger_path.is_file():
         records, _ = load_ledger(ledger_path)
         for rec in records[-8:]:
-            dec_refs.append({"id": str(rec["id"]), "status": str(rec["status"]), "topic": str(rec["topic"])})
+            dec_refs.append({
+                "id": red.text(rec.get("id"), "unknown"),
+                "status": red.text(rec.get("status"), "unknown"),
+                "topic": red.text(rec.get("topic"), "unknown"),
+            })
 
-    mod_entries = _parse_modified_entries(modified)
-    for m in mod_entries:
-        m["reason"], was = _redact(m["reason"])
-        if was:
-            redacted_count += 1
-    test_entries = _parse_test_entries(tests)
-    for t in test_entries:
-        t["command"], was1 = _redact(t["command"])
-        t["outcome"], was2 = _redact(t["outcome"])
-        if was1 or was2:
-            redacted_count += 1
+    mod_entries = _parse_modified_entries(modified, red)
+    test_entries = _parse_test_entries(tests, red)
+    rel_files = red.text_list(relevant_files) or [m["path"] for m in mod_entries]
 
     git_snapshot = {
         "is_git_repo": bool(pf.get("is_git_repo")),
-        "branch": str(pf.get("branch", "unknown")) if pf.get("is_git_repo") else "unknown",
+        "branch": red.text(pf.get("branch"), "unknown") if pf.get("is_git_repo") else "unknown",
         "head": pf.get("head") if pf.get("is_git_repo") else None,
         "dirty": bool(pf.get("dirty")) if pf.get("is_git_repo") else False,
         "staged": list(pf.get("staged", [])),
@@ -350,14 +618,10 @@ def create_checkpoint(
     }
 
     def build_for_state(current_state: dict[str, Any] | None) -> tuple[dict[str, Any], str]:
-        cur_rev = int(current_state.get("revision", 0)) if current_state else 0
-        prev_cp = current_state.get("latest_checkpoint") if current_state else None
+        cur_rev = int(current_state["revision"]) if current_state else 0
+        prev_cp = current_state["latest_checkpoint"] if current_state else None
         new_rev = cur_rev + 1
         cp_id = f"cp-{new_rev:04d}"
-        eff_task = r_str(task_id or (current_state.get("task_id") if current_state else None), "task-0001")
-        eff_goal = r_str(goal or (current_state.get("goal") if current_state else None) or str(project_yaml.get("vision") or ""), "unknown")
-        eff_milestone = r_str(milestone or str(roadmap_yaml.get("active_milestone") or ""), "unknown")
-        eff_next = r_str(next_action or (current_state.get("next_action") if current_state else None), "unknown")
 
         cp: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
@@ -365,111 +629,230 @@ def create_checkpoint(
             "prev_checkpoint": prev_cp,
             "revision": new_rev,
             "timestamp": _utc_now(),
-            "project": str(project_yaml.get("name") or repo.name),
-            "task_id": eff_task,
-            "agent": r_str(agent, "unknown"),
-            "milestone": eff_milestone,
-            "goal": eff_goal,
-            "acceptance_criteria": r_list(acceptance_criteria),
-            "completed_items": r_list(completed),
-            "unfinished_items": r_list(unfinished),
+            "project": red.text(project_yaml.get("name") or repo.name, repo.name),
+            "task_id": red.text(task_id or (current_state.get("task_id") if current_state else None), "task-0001"),
+            "agent": red.text(agent, "unknown"),
+            "milestone": red.text(milestone or project_yaml.get("milestone") or roadmap_yaml.get("active_milestone"), "unknown"),
+            "goal": red.text(goal or (current_state.get("goal") if current_state else None) or project_yaml.get("vision"), "unknown"),
+            "acceptance_criteria": red.text_list(acceptance_criteria),
+            "completed_items": red.text_list(completed),
+            "unfinished_items": red.text_list(unfinished),
             "decision_refs": dec_refs,
             "modified_files": mod_entries,
             "git": git_snapshot,
             "tests": test_entries,
-            "blockers": r_list(blockers),
-            "open_questions": r_list(questions),
-            "next_action": eff_next,
-            "relevant_files": r_list(relevant_files) or [m["path"] for m in mod_entries],
+            "blockers": red.text_list(blockers),
+            "open_questions": red.text_list(questions),
+            "next_action": red.text(next_action or (current_state.get("next_action") if current_state else None), "unknown"),
+            "relevant_files": rel_files,
         }
         cp["sha256"] = _checkpoint_payload_digest(cp)
         return cp, render_handoff_markdown(cp)
 
+    def _preflight_metadata() -> tuple[dict[str, Any] | None, dict[str, Any] | None, list[str]]:
+        st, st_errs, _ = _load_and_validate_state(gdir)
+        idx, idx_errs, _ = _load_and_validate_index(gdir)
+        blockers_found = [*st_errs, *idx_errs]
+        if (gdir / "checkpoints").is_dir():
+            snaps, _, snap_hard = _scan_all_snapshots(gdir)
+            if snap_hard:
+                blockers_found.extend(snap_hard)
+            elif snaps:
+                highest_rev = snaps[-1]["revision"]
+                if st is None:
+                    blockers_found.append(
+                        "state.json is missing while valid checkpoint snapshot(s) exist; "
+                        "run `guardian.py recover --repo . --apply` first to prevent resetting revision to 0."
+                    )
+                elif highest_rev > int(st["revision"]):
+                    blockers_found.append(
+                        f"orphan snapshot cp-{highest_rev:04d} exceeds state.json revision {st['revision']}; "
+                        "run `guardian.py recover --repo . --apply` to reconcile before writing."
+                    )
+        return st, idx, blockers_found
+
     if not apply:
-        cur_state = None
-        try:
-            cur_state = _load_state(gdir)
-        except (OSError, ValueError, json.JSONDecodeError):
-            pass
-        cur_rev = int(cur_state.get("revision", 0)) if cur_state else 0
+        cur_state, _, meta_errs = _preflight_metadata()
+        if meta_errs:
+            return {
+                "ok": False,
+                "action": "blocked",
+                "note": "Continuity metadata is invalid; run `guardian.py recover --repo .` before creating checkpoints.",
+                "errors": meta_errs,
+            }
+        cur_rev = int(cur_state["revision"]) if cur_state else 0
         if expected_revision is not None and cur_rev != expected_revision:
             return {
-                "ok": False, "action": "conflict",
+                "ok": False,
+                "action": "conflict",
                 "note": f"Revision conflict: expected {expected_revision}, current is {cur_rev}",
                 "current_revision": cur_rev,
             }
         cp, md = build_for_state(cur_state)
         return {
-            "ok": True, "action": "dry-run", "checkpoint": cp, "handoff_markdown": md,
-            "redacted_items": redacted_count, "target_dir": str(gdir),
+            "ok": True,
+            "action": "dry-run",
+            "checkpoint": cp,
+            "handoff_markdown": md,
+            "redacted_items": red.count,
+            "target_dir": str(gdir),
         }
 
     with _acquire_lock(gdir):
-        cur_state = None
-        try:
-            cur_state = _load_state(gdir)
-        except (OSError, ValueError, json.JSONDecodeError):
-            cur_state = None
-        cur_rev = int(cur_state.get("revision", 0)) if cur_state else 0
+        cur_state, cur_index, meta_errs = _preflight_metadata()
+        if meta_errs:
+            return {
+                "ok": False,
+                "action": "blocked",
+                "note": "Refusing to reset or overwrite invalid continuity metadata; run `guardian.py recover --repo .`.",
+                "errors": meta_errs,
+            }
+        cur_rev = int(cur_state["revision"]) if cur_state else 0
         if expected_revision is not None and cur_rev != expected_revision:
             return {
-                "ok": False, "action": "conflict",
+                "ok": False,
+                "action": "conflict",
                 "note": f"Compare-and-swap conflict: expected revision {expected_revision}, actual {cur_rev}. Resume before retrying.",
                 "current_revision": cur_rev,
             }
+
         cp, md = build_for_state(cur_state)
         cp_dir = gdir / "checkpoints"
-        cp_dir.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(cp_dir / f"{cp['checkpoint_id']}.json", json.dumps(cp, indent=2) + "\n")
-
+        completed_steps: list[str] = []
         try:
-            index = _load_index(gdir)
-        except (OSError, ValueError, json.JSONDecodeError):
-            index = {"schema_version": SCHEMA_VERSION, "max_checkpoints": MAX_CHECKPOINTS, "entries": []}
-        entries = list(index.get("entries", []))
-        entries.append({
-            "checkpoint_id": cp["checkpoint_id"],
-            "revision": cp["revision"],
-            "timestamp": cp["timestamp"],
-            "agent": cp["agent"],
-            "task_id": cp["task_id"],
-            "head": cp["git"]["head"],
-        })
-        while len(entries) > MAX_CHECKPOINTS:
-            removed = entries.pop(0)
-            old_path = cp_dir / f"{removed.get('checkpoint_id', '')}.json"
-            if old_path.is_file():
+            cp_dir.mkdir(parents=True, exist_ok=True)
+            cp_path = _safe_checkpoint_path(cp_dir, cp["checkpoint_id"])
+            # 1. Immutable snapshot first (recovery anchor on crash).
+            atomic_write_text(cp_path, json.dumps(cp, indent=2) + "\n")
+            completed_steps.append("snapshot")
+
+            # 2. Index update (preserve valid existing entries; prune only validated IDs).
+            entries = list(cur_index["entries"]) if cur_index else []
+            entries.append(_index_entry_from_cp(cp))
+            entries.sort(key=lambda e: int(e["revision"]))
+            pruned = 0
+            while len(entries) > MAX_CHECKPOINTS:
+                removed = entries.pop(0)
                 try:
-                    old_path.unlink()
-                except OSError:
+                    old_path = _safe_checkpoint_path(cp_dir, removed.get("checkpoint_id"))
+                    if old_path.is_file():
+                        old_path.unlink()
+                        pruned += 1
+                except (ValueError, OSError):
                     pass
-        index["schema_version"] = SCHEMA_VERSION
-        index["max_checkpoints"] = MAX_CHECKPOINTS
-        index["entries"] = entries
-        atomic_write_text(cp_dir / "index.json", json.dumps(index, indent=2) + "\n")
+            new_index = {
+                "schema_version": SCHEMA_VERSION,
+                "max_checkpoints": MAX_CHECKPOINTS,
+                "entries": entries,
+            }
+            atomic_write_text(cp_dir / "index.json", json.dumps(new_index, indent=2) + "\n")
+            completed_steps.append("index")
 
-        new_state = {
-            "schema_version": SCHEMA_VERSION,
-            "revision": cp["revision"],
-            "task_id": cp["task_id"],
-            "goal": cp["goal"],
-            "next_action": cp["next_action"],
-            "latest_checkpoint": cp["checkpoint_id"],
-            "updated_at": cp["timestamp"],
-            "session_owner": {"agent": cp["agent"], "acquired_at": cp["timestamp"]},
-        }
-        atomic_write_text(gdir / "state.json", json.dumps(new_state, indent=2) + "\n")
+            # 3. Derived state.json update.
+            atomic_write_text(gdir / "state.json", json.dumps(_state_from_cp(cp), indent=2) + "\n")
+            completed_steps.append("state")
+        except (OSError, ValueError) as exc:
+            return {
+                "ok": False,
+                "action": "partial",
+                "checkpoint_id": cp["checkpoint_id"],
+                "revision": cp["revision"],
+                "completed_steps": completed_steps,
+                "failed_step": ["snapshot", "index", "state"][len(completed_steps)] if len(completed_steps) < 3 else "unknown",
+                "note": f"Partial checkpoint write ({exc}); run `guardian.py recover --repo .` to reconcile safely.",
+            }
 
+        # 4. Human-readable handoff.md (integrity-checked; never silently overwrites user edits).
         md_ok, md_info = _write_handoff_safe(gdir, md, force=force_handoff)
+        if md_ok:
+            completed_steps.append("handoff")
         return {
             "ok": md_ok,
             "action": "written" if md_ok else "partial",
             "checkpoint_id": cp["checkpoint_id"],
             "revision": cp["revision"],
             "prev_checkpoint": cp["prev_checkpoint"],
-            "redacted_items": redacted_count,
+            "redacted_items": red.count,
+            "completed_steps": completed_steps,
+            "failed_step": None if md_ok else "handoff",
             "handoff": md_info,
-            "pruned_count": max(0, (cur_rev + 1) - len(entries)),
+            "pruned_count": pruned,
+            "note": None if md_ok else md_info,
+        }
+
+
+def recover_continuity(repo: Path, apply: bool = False, force_handoff: bool = False) -> dict[str, Any]:
+    """Safely reconstruct derived state.json & index.json from immutable snapshots.
+
+    Dry-run by default. Fails closed on unsupported future schema versions or duplicate revisions.
+    Never modifies or deletes checkpoint snapshot files.
+    """
+    repo = repo.resolve()
+    gdir = guardian_dir(repo)
+    if not gdir.is_dir():
+        return {"ok": False, "action": "blocked", "note": "No .neuroverse/guardian/ directory found."}
+
+    _, st_errs, st_unsupported = _load_and_validate_state(gdir)
+    _, idx_errs, idx_unsupported = _load_and_validate_index(gdir)
+    if st_unsupported or idx_unsupported:
+        return {
+            "ok": False,
+            "action": "blocked",
+            "note": "Refusing recovery: unsupported schema_version in state.json or index.json.",
+            "errors": [*st_errs, *idx_errs],
+        }
+
+    valid, warnings, hard_errors = _scan_all_snapshots(gdir)
+    if hard_errors:
+        return {
+            "ok": False,
+            "action": "blocked",
+            "note": "Refusing ambiguous recovery; existing files preserved untouched.",
+            "errors": hard_errors,
+            "warnings": warnings,
+        }
+    if not valid:
+        return {
+            "ok": False,
+            "action": "blocked",
+            "note": "No valid checkpoint snapshots found to recover from; existing files preserved untouched.",
+            "errors": [*st_errs, *idx_errs],
+            "warnings": warnings,
+        }
+
+    latest = valid[-1]
+    rebuilt_index = {
+        "schema_version": SCHEMA_VERSION,
+        "max_checkpoints": MAX_CHECKPOINTS,
+        "entries": [_index_entry_from_cp(cp) for cp in valid[-MAX_CHECKPOINTS:]],
+    }
+    rebuilt_state = _state_from_cp(latest)
+    rebuilt_handoff = render_handoff_markdown(latest)
+
+    if not apply:
+        return {
+            "ok": True,
+            "action": "dry-run",
+            "recovered_checkpoint": latest["checkpoint_id"],
+            "recovered_revision": latest["revision"],
+            "valid_snapshot_count": len(valid),
+            "warnings": warnings,
+            "prior_errors": [*st_errs, *idx_errs],
+        }
+
+    with _acquire_lock(gdir):
+        cp_dir = gdir / "checkpoints"
+        atomic_write_text(cp_dir / "index.json", json.dumps(rebuilt_index, indent=2) + "\n")
+        atomic_write_text(gdir / "state.json", json.dumps(rebuilt_state, indent=2) + "\n")
+        md_ok, md_info = _write_handoff_safe(gdir, rebuilt_handoff, force=force_handoff)
+        return {
+            "ok": md_ok,
+            "action": "recovered" if md_ok else "partial",
+            "recovered_checkpoint": latest["checkpoint_id"],
+            "recovered_revision": latest["revision"],
+            "valid_snapshot_count": len(valid),
+            "handoff": md_info,
+            "warnings": warnings,
             "note": None if md_ok else md_info,
         }
 
@@ -479,6 +862,15 @@ def resume_from_continuity(repo: Path, agent: str | None = None, takeover: bool 
     repo = repo.resolve()
     gdir = guardian_dir(repo)
     if not gdir.is_dir():
+        legacy = repo / ".neuroverse" / "handoff.md"
+        if legacy.is_file():
+            return {
+                "ok": False,
+                "status": "skipped",
+                "reason": "No .neuroverse/guardian/ continuity state found (legacy .neuroverse/handoff.md exists).",
+                "fallback": "Run `python scripts/checkpoint.py --verify --repo .` for legacy handoff, or start fresh with `guardian.py check --repo .`.",
+                "files_to_read": [".neuroverse/handoff.md"],
+            }
         return {
             "ok": False,
             "status": "skipped",
@@ -487,8 +879,33 @@ def resume_from_continuity(repo: Path, agent: str | None = None, takeover: bool 
             "files_to_read": ["NEUROVERSE.md"] if (repo / "NEUROVERSE.md").is_file() else [],
         }
 
-    cp, warnings = _find_latest_valid_checkpoint(gdir)
-    if cp is None:
+    st, st_errs, st_unsupported = _load_and_validate_state(gdir)
+    if st_unsupported:
+        return {
+            "ok": False,
+            "status": "failed",
+            "reason": "Unsupported schema_version in state.json.",
+            "warnings": st_errs,
+            "fallback": "Do not overwrite continuity files; upgrade Guardian or inspect state.json manually.",
+            "files_to_read": [],
+        }
+
+    valid, warnings, hard_errors = _scan_all_snapshots(gdir)
+    if hard_errors and any("unsupported schema_version" in e for e in hard_errors):
+        return {
+            "ok": False,
+            "status": "failed",
+            "reason": "Unsupported schema_version in checkpoint snapshot.",
+            "warnings": [*warnings, *hard_errors],
+            "fallback": "Do not overwrite continuity files; inspect with a matching Guardian version.",
+            "files_to_read": [],
+        }
+
+    if st_errs:
+        warnings.extend(st_errs)
+    warnings.extend(hard_errors)
+
+    if not valid:
         return {
             "ok": False,
             "status": "failed",
@@ -497,6 +914,13 @@ def resume_from_continuity(repo: Path, agent: str | None = None, takeover: bool 
             "fallback": "Run `guardian.py context --repo .` and `guardian.py preflight --repo .` to rebuild state.",
             "files_to_read": ["NEUROVERSE.md"] if (repo / "NEUROVERSE.md").is_file() else [],
         }
+
+    cp = valid[-1]
+    if st and st.get("latest_checkpoint") != cp["checkpoint_id"]:
+        warnings.append(
+            f"state.json points to {st.get('latest_checkpoint')}, recovered latest valid snapshot {cp['checkpoint_id']}; "
+            "run `guardian.py recover --repo . --apply` to reconcile."
+        )
 
     pf = run_preflight(repo, check_secrets=False, check_artifacts=False)
     rec_git = cp.get("git", {})
@@ -521,20 +945,18 @@ def resume_from_continuity(repo: Path, agent: str | None = None, takeover: bool 
         if gone:
             drift.append(f"file(s) no longer dirty since checkpoint: {', '.join(gone[:10])}")
 
-    # Optional advisory session takeover.
-    owner = None
-    try:
-        st = _load_state(gdir)
-        owner = st.get("session_owner") if st else None
-        if st and takeover and agent:
+    owner = st.get("session_owner") if st else None
+    if st and takeover and agent:
+        try:
             with _acquire_lock(gdir):
-                st["session_owner"] = {"agent": agent, "acquired_at": _utc_now()}
-                atomic_write_text(gdir / "state.json", json.dumps(st, indent=2) + "\n")
-                owner = st["session_owner"]
-    except (OSError, ValueError, json.JSONDecodeError, TimeoutError) as exc:
-        warnings.append(f"state.json check issue: {exc}")
+                cur_st, _, cur_unsup = _load_and_validate_state(gdir)
+                if cur_st and not cur_unsup:
+                    cur_st["session_owner"] = {"agent": agent, "acquired_at": _utc_now()}
+                    atomic_write_text(gdir / "state.json", json.dumps(cur_st, indent=2) + "\n")
+                    owner = cur_st["session_owner"]
+        except (OSError, ValueError, TimeoutError) as exc:
+            warnings.append(f"state.json takeover issue: {exc}")
 
-    # Minimal file read set (never whole repo).
     files_to_read: list[str] = []
     if (gdir / "handoff.md").is_file():
         files_to_read.append(".neuroverse/guardian/handoff.md")
@@ -573,26 +995,55 @@ def verify_continuity(repo: Path) -> dict[str, Any]:
     gdir = guardian_dir(repo)
     if not gdir.is_dir():
         return {"ok": True, "status": "skipped", "reason": "No .neuroverse/guardian/ directory present"}
-    res = resume_from_continuity(repo)
+
     errors: list[str] = []
-    warnings = list(res.get("warnings", [])) + list(res.get("drift", []))
-    if not res.get("ok"):
-        errors.append(res.get("reason", "Invalid continuity state"))
+    warnings: list[str] = []
+
+    st, st_errs, st_unsup = _load_and_validate_state(gdir)
+    idx, idx_errs, idx_unsup = _load_and_validate_index(gdir)
+    if st_unsup or idx_unsup:
+        errors.extend([*st_errs, *idx_errs])
+    else:
+        warnings.extend([*st_errs, *idx_errs])
+
+    valid, snap_warns, snap_hard = _scan_all_snapshots(gdir)
+    warnings.extend(snap_warns)
+    errors.extend(snap_hard)
+
+    if not valid and not errors:
+        errors.append("No valid checkpoint snapshots found in .neuroverse/guardian/checkpoints/")
+
+    if valid and idx is not None:
+        idx_ids = [e["checkpoint_id"] for e in idx["entries"]]
+        snap_ids = [c["checkpoint_id"] for c in valid]
+        for iid in idx_ids:
+            if iid not in snap_ids:
+                warnings.append(f"index.json references missing/invalid snapshot '{iid}'")
+
+    res = resume_from_continuity(repo)
+    warnings.extend(res.get("drift", []))
+    if st and valid and st.get("latest_checkpoint") != valid[-1]["checkpoint_id"]:
+        warnings.append(
+            f"state.json latest_checkpoint ({st.get('latest_checkpoint')}) != latest valid snapshot ({valid[-1]['checkpoint_id']})"
+        )
 
     handoff = gdir / "handoff.md"
     if handoff.is_file():
-        raw = handoff.read_bytes()
-        if len(raw) > MAX_HANDOFF_BYTES:
-            errors.append(f"handoff.md exceeds {MAX_HANDOFF_BYTES} bytes")
-        text = raw.decode("utf-8-sig", errors="replace")
-        m = MARKER_RE.search(text)
-        if not m:
-            warnings.append("handoff.md missing integrity marker (user-maintained)")
-        elif text[m.end() :].strip() or _digest(text[: m.start()]) != m.group(1):
-            warnings.append("handoff.md body/trailing text modified by user")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if _match_secret_label(line):
-                errors.append(f"handoff.md:{lineno}: potential secret pattern detected")
+        if _is_link_or_junction(handoff):
+            errors.append("handoff.md is a symlink/junction")
+        else:
+            raw = handoff.read_bytes()
+            if len(raw) > MAX_HANDOFF_BYTES:
+                errors.append(f"handoff.md exceeds {MAX_HANDOFF_BYTES} bytes")
+            text = raw.decode("utf-8-sig", errors="replace")
+            m = MARKER_RE.search(text)
+            if not m:
+                warnings.append("handoff.md missing integrity marker (user-maintained)")
+            elif text[m.end() :].strip() or _digest(text[: m.start()]) != m.group(1):
+                warnings.append("handoff.md body/trailing text modified by user (integrity marker mismatch)")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if _match_secret_label(line):
+                    errors.append(f"handoff.md:{lineno}: potential secret pattern detected")
     else:
         warnings.append("handoff.md missing (run `guardian.py handoff --apply` to regenerate)")
 
@@ -600,15 +1051,14 @@ def verify_continuity(repo: Path) -> dict[str, Any]:
     return {
         "ok": len(errors) == 0,
         "status": status,
-        "checkpoint_id": res.get("checkpoint_id"),
-        "revision": res.get("revision"),
-        "warnings": warnings,
-        "errors": errors,
+        "checkpoint_id": valid[-1]["checkpoint_id"] if valid else None,
+        "revision": valid[-1]["revision"] if valid else None,
+        "warnings": sorted(set(warnings)),
+        "errors": sorted(set(errors)),
     }
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Minimal standalone entrypoint; primary interface is `guardian.py`.
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -617,18 +1067,22 @@ def main(argv: list[str] | None = None) -> int:
     p_res.add_argument("--repo", default=".")
     p_res.add_argument("--agent", default=None)
     p_res.add_argument("--takeover", action="store_true")
-    p_res.add_argument("--json", action="store_true")
 
     p_ver = sub.add_parser("verify")
     p_ver.add_argument("--repo", default=".")
-    p_ver.add_argument("--json", action="store_true")
+
+    p_rec = sub.add_parser("recover")
+    p_rec.add_argument("--repo", default=".")
+    p_rec.add_argument("--apply", action="store_true")
+    p_rec.add_argument("--force-handoff", action="store_true")
 
     args = parser.parse_args(argv)
-    out = (
-        resume_from_continuity(Path(args.repo), agent=args.agent, takeover=args.takeover)
-        if args.cmd == "resume"
-        else verify_continuity(Path(args.repo))
-    )
+    if args.cmd == "resume":
+        out = resume_from_continuity(Path(args.repo), agent=args.agent, takeover=args.takeover)
+    elif args.cmd == "verify":
+        out = verify_continuity(Path(args.repo))
+    else:
+        out = recover_continuity(Path(args.repo), apply=args.apply, force_handoff=args.force_handoff)
     print(json.dumps(out, indent=2))
     return 0 if out.get("ok") else 1
 

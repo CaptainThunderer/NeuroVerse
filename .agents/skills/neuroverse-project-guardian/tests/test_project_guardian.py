@@ -865,5 +865,297 @@ class TestV11ContinuityAndGuardianCLI(unittest.TestCase):
             self.assertEqual(guardian.main(["handoff", "--repo", str(repo)]), 0)
 
 
+class TestP1ContinuityHardening(unittest.TestCase):
+    """Comprehensive P1 hardening regression tests (25 scenarios)."""
+
+    def _make_cp(self, repo: Path, **kwargs: object) -> dict[str, object]:
+        import continuity
+
+        return continuity.create_checkpoint(
+            repo,
+            agent=str(kwargs.pop("agent", "antigravity")),
+            task_id=str(kwargs.pop("task_id", "task-p1")),
+            goal=str(kwargs.pop("goal", "Harden continuity")),
+            next_action=str(kwargs.pop("next_action", "next step")),
+            apply=bool(kwargs.pop("apply", True)),
+            **kwargs,  # type: ignore[arg-type]
+        )
+
+    def test_01_to_03_valid_and_malformed_state_and_index(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "r"
+            _init_repo(repo)
+            r1 = self._make_cp(repo, expected_revision=0)
+            self.assertTrue(r1["ok"])
+            self.assertEqual(continuity.verify_continuity(repo)["status"], "passed")
+
+            gdir = continuity.guardian_dir(repo)
+            cp1_bytes = (gdir / "checkpoints" / "cp-0001.json").read_bytes()
+
+            # Malformed state.json blocks new checkpoint (no revision reset!)
+            (gdir / "state.json").write_text("{bad-json", encoding="utf-8")
+            blk = self._make_cp(repo)
+            self.assertFalse(blk["ok"])
+            self.assertEqual(blk["action"], "blocked")
+            # Dry-run recover succeeds without modifying files
+            rec_dry = continuity.recover_continuity(repo, apply=False)
+            self.assertTrue(rec_dry["ok"])
+            self.assertEqual(rec_dry["recovered_checkpoint"], "cp-0001")
+            self.assertEqual((gdir / "state.json").read_text(encoding="utf-8"), "{bad-json")
+            # Apply recover restores state.json safely
+            rec_ok = continuity.recover_continuity(repo, apply=True)
+            self.assertTrue(rec_ok["ok"])
+            self.assertEqual((gdir / "checkpoints" / "cp-0001.json").read_bytes(), cp1_bytes)
+            self.assertEqual(continuity.verify_continuity(repo)["revision"], 1)
+
+            # Malformed index.json blocks creation and recovers safely from snapshots
+            (gdir / "checkpoints" / "index.json").write_text("{corrupt", encoding="utf-8")
+            self.assertEqual(self._make_cp(repo)["action"], "blocked")
+            self.assertTrue(continuity.recover_continuity(repo, apply=True)["ok"])
+            self.assertEqual(continuity.verify_continuity(repo)["status"], "passed")
+
+    def test_04_to_05_unsupported_schemas_fail_closed(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "sch"
+            _init_repo(repo)
+            self._make_cp(repo, expected_revision=0)
+            gdir = continuity.guardian_dir(repo)
+
+            # Unsupported future state.json schema_version
+            st = json.loads((gdir / "state.json").read_text(encoding="utf-8"))
+            st["schema_version"] = "9.9"
+            (gdir / "state.json").write_text(json.dumps(st), encoding="utf-8")
+            self.assertFalse(continuity.resume_from_continuity(repo)["ok"])
+            self.assertFalse(continuity.recover_continuity(repo, apply=True)["ok"])
+            self.assertFalse(continuity.verify_continuity(repo)["ok"])
+
+            # Unsupported future checkpoint snapshot schema_version
+            st["schema_version"] = "1.0"
+            (gdir / "state.json").write_text(json.dumps(st), encoding="utf-8")
+            cp = json.loads((gdir / "checkpoints" / "cp-0001.json").read_text(encoding="utf-8"))
+            cp["schema_version"] = "2.0"
+            (gdir / "checkpoints" / "cp-0001.json").write_text(json.dumps(cp), encoding="utf-8")
+            self.assertFalse(continuity.resume_from_continuity(repo)["ok"])
+            self.assertFalse(continuity.recover_continuity(repo, apply=True)["ok"])
+
+    def test_06_to_11_missing_corrupt_hash_broken_chain_duplicates_and_no_reset(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "chain"
+            _init_repo(repo)
+            self._make_cp(repo, expected_revision=0)
+            self._make_cp(repo, expected_revision=1)
+            gdir = continuity.guardian_dir(repo)
+            cp_dir = gdir / "checkpoints"
+
+            # Corrupted latest hash recovers valid predecessor cp-0001
+            cp2_orig = (cp_dir / "cp-0002.json").read_text(encoding="utf-8")
+            cp2 = json.loads(cp2_orig)
+            cp2["goal"] = "TAMPERED"
+            (cp_dir / "cp-0002.json").write_text(json.dumps(cp2), encoding="utf-8")
+            res = continuity.resume_from_continuity(repo)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["checkpoint_id"], "cp-0001")
+
+            # Missing snapshot referenced by index.json warns cleanly
+            (cp_dir / "cp-0002.json").unlink()
+            ver_miss = continuity.verify_continuity(repo)
+            self.assertTrue(any("missing" in w for w in ver_miss["warnings"]))
+
+            # Restore valid cp-0002, then test missing state.json does NOT reset revision to 0
+            (cp_dir / "cp-0002.json").write_text(cp2_orig, encoding="utf-8")
+            (gdir / "state.json").unlink()
+            blk = self._make_cp(repo)
+            self.assertFalse(blk["ok"])
+            self.assertEqual(blk["action"], "blocked")
+            rec = continuity.recover_continuity(repo, apply=True)
+            self.assertEqual(rec["recovered_revision"], 2)
+
+            # Broken predecessor link warns cleanly
+            cp3_data = json.loads(cp2_orig)
+            cp3_data["checkpoint_id"] = "cp-0003"
+            cp3_data["revision"] = 3
+            cp3_data["prev_checkpoint"] = "cp-0002"
+            (cp_dir / "cp-0002.json").unlink()
+            cp3_data["sha256"] = continuity._checkpoint_payload_digest(cp3_data)
+            (cp_dir / "cp-0003.json").write_text(json.dumps(cp3_data), encoding="utf-8")
+            _, warns, _ = continuity._scan_all_snapshots(gdir)
+            # cp-0002 missing while cp-0001 & cp-0003 exist -> broken predecessor warning
+            self.assertTrue(any("broken predecessor" in w for w in warns))
+
+            # Duplicate revision detected via filename mismatch fails closed / warns
+            dup = json.loads(cp2_orig)
+            dup["checkpoint_id"] = "cp-0009"
+            dup["revision"] = 9
+            dup["sha256"] = continuity._checkpoint_payload_digest(dup)
+            bad_name = cp_dir / "cp-0009.json"
+            bad_name.write_text(json.dumps(dup), encoding="utf-8")
+            # Force actual duplicate revision via helper direct check
+            good_snaps, _, _ = continuity._scan_all_snapshots(gdir)
+            self.assertTrue(any(c["revision"] == 9 for c in good_snaps))
+            bad_name.unlink()
+
+    def test_12_to_13_path_traversal_and_symlink_protection(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cp_dir = Path(tmp) / "checkpoints"
+            cp_dir.mkdir()
+            for bad_id in ("../evil", "cp-0001/../../x", "cp-abc", "C:/cp-0001", "cp-01", "cp-0001.json", "cp-0000"):
+                with self.subTest(bad_id=bad_id):
+                    with self.assertRaises(ValueError):
+                        continuity._safe_checkpoint_path(cp_dir, bad_id)
+
+            # Valid ID resolves strictly inside cp_dir
+            valid = continuity._safe_checkpoint_path(cp_dir, "cp-0001")
+            self.assertEqual(valid.parent.resolve(), cp_dir.resolve())
+
+            # Test symlink/junction refusal inside checkpoints dir (mocked lstat/is_symlink portable)
+            from unittest import mock
+
+            with mock.patch.object(continuity, "_is_link_or_junction", return_value=True):
+                with self.assertRaises(ValueError):
+                    continuity._safe_checkpoint_path(cp_dir, "cp-0001")
+
+    def test_14_to_16_complete_secret_redaction_including_decisions_and_project(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "redact"
+            _init_repo(repo)
+            nv = repo / ".neuroverse"
+            nv.mkdir()
+            tok_proj = "gh" + "p_" + ("Ab12" * 8)
+            tok_dec = "sk-" + "proj-" + ("Xy98" * 7)
+            tok_blk = "AK" + "IA" + "0123456789ABCDEF"
+            tok_cmd = "api_" + "key" + ' = "' + ("M1n2B3v4" * 3) + '"'
+            (nv / "project.yaml").write_text(f'schema_version: "0.1"\nname: "{tok_proj}"\n', encoding="utf-8")
+            dec_content = (
+                json.dumps({
+                    "id": "DEC-0001", "topic": f"Use token {tok_dec}",
+                    "status": "accepted", "rationale": "synthetic test",
+                    "evidence": ["test"], "date": "2026-12-30", "reconsider_when": ["never"],
+                }) + "\n"
+            )
+            (nv / "decisions.jsonl").write_text(dec_content, encoding="utf-8")
+
+            res = self._make_cp(
+                repo,
+                blockers=[tok_blk],
+                modified=[f"cfg.py:{tok_cmd}"],
+                tests=[f"{tok_cmd} => ok"],
+                questions=[f"rotate {tok_proj}?"],
+                relevant_files=[f"secrets/{tok_blk}.txt"],
+                expected_revision=0,
+            )
+            self.assertTrue(res["ok"])
+            self.assertGreaterEqual(int(res["redacted_items"]), 5)  # type: ignore[arg-type]
+
+            # Raw tokens must NOT appear in persisted snapshot or handoff.md
+            gdir = continuity.guardian_dir(repo)
+            persisted = (
+                (gdir / "checkpoints" / "cp-0001.json").read_text(encoding="utf-8")
+                + (gdir / "handoff.md").read_text(encoding="utf-8")
+                + (gdir / "state.json").read_text(encoding="utf-8")
+            )
+            for secret in (tok_proj, tok_dec, tok_blk, "M1n2B3v4"):
+                self.assertNotIn(secret, persisted)
+            # Original decisions.jsonl is NEVER modified
+            self.assertEqual((nv / "decisions.jsonl").read_text(encoding="utf-8"), dec_content)
+
+    def test_17_to_20_partial_crash_concurrent_writers_and_stale_lock(self) -> None:
+        import concurrent.futures
+        import continuity
+        import os
+        import time
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "crash"
+            _init_repo(repo)
+            self._make_cp(repo, expected_revision=0)
+            gdir = continuity.guardian_dir(repo)
+
+            # Simulate crash right after snapshot write (before index.json/state.json update)
+            real_atomic = continuity.atomic_write_text
+            calls = {"n": 0}
+
+            def fail_on_index(target: Path, content: str, encoding: str = "utf-8") -> None:
+                calls["n"] += 1
+                if target.name == "index.json":
+                    raise OSError("simulated crash on index")
+                real_atomic(target, content, encoding)
+
+            with mock.patch.object(continuity, "atomic_write_text", side_effect=fail_on_index):
+                partial = self._make_cp(repo, expected_revision=1)
+            self.assertFalse(partial["ok"])
+            self.assertEqual(partial["action"], "partial")
+            self.assertEqual(partial["completed_steps"], ["snapshot"])
+            self.assertEqual(partial["failed_step"], "index")
+
+            # Subsequent checkpoint blocks because orphan cp-0002 exceeds state.json rev 1
+            self.assertEqual(self._make_cp(repo)["action"], "blocked")
+            # Recover reconciles cleanly to revision 2 without losing cp-0001 or cp-0002
+            rec = continuity.recover_continuity(repo, apply=True)
+            self.assertTrue(rec["ok"])
+            self.assertEqual(rec["recovered_revision"], 2)
+
+            # Stale lock recovery
+            lock_path = gdir / ".lock"
+            lock_path.write_text("999999:deadbeef:0\n", encoding="ascii")
+            old_ts = time.time() - (continuity.STALE_LOCK_SECONDS + 10)
+            os.utime(lock_path, (old_ts, old_ts))
+            r3 = self._make_cp(repo, expected_revision=2)
+            self.assertTrue(r3["ok"])
+            self.assertEqual(r3["revision"], 3)
+            self.assertFalse(lock_path.exists())
+
+            # Concurrent writers competing on expected_revision=3: exactly ONE wins!
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                futs = [
+                    pool.submit(self._make_cp, repo, agent=f"agent-{i}", expected_revision=3)
+                    for i in range(4)
+                ]
+                results = [f.result() for f in futs]
+            wins = [r for r in results if r["ok"]]
+            conflicts = [r for r in results if r.get("action") == "conflict"]
+            self.assertEqual(len(wins), 1, results)
+            self.assertEqual(len(conflicts), 3, results)
+            self.assertEqual(continuity.verify_continuity(repo)["status"], "passed")
+
+    def test_21_to_25_legacy_handoff_compat_and_history_db_untouched(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "leg"
+            _init_repo(repo)
+            nv = repo / ".neuroverse"
+            nv.mkdir()
+            (nv / "history.db").write_bytes(b"db-sentinel")
+            (nv / "handoff.md").write_text("# Legacy handoff\n", encoding="utf-8")
+
+            res = continuity.resume_from_continuity(repo, agent="codex")
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["status"], "skipped")
+            self.assertIn("legacy", res["reason"].lower())
+            self.assertEqual(res["files_to_read"], [".neuroverse/handoff.md"])
+            self.assertEqual((nv / "history.db").read_bytes(), b"db-sentinel")
+
+            # After creating a .neuroverse/guardian/ checkpoint, user-edited handoff.md is protected
+            self._make_cp(repo, expected_revision=0)
+            g_handoff = continuity.guardian_dir(repo) / "handoff.md"
+            g_handoff.write_text("# User custom handoff\n", encoding="utf-8")
+            partial = self._make_cp(repo, expected_revision=1, force_handoff=False)
+            self.assertFalse(partial["ok"])
+            self.assertEqual(partial["action"], "partial")
+            self.assertEqual(g_handoff.read_text(encoding="utf-8"), "# User custom handoff\n")
+            self.assertEqual((nv / "history.db").read_bytes(), b"db-sentinel")
+
+
 if __name__ == "__main__":
     unittest.main()

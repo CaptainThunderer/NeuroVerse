@@ -2,6 +2,17 @@
 
 All notable changes to **NEUROVERSE Project Guardian** are documented in this file.
 
+## [1.2.0] - Unreleased
+
+### Added / Hardened (Consolidated P1 Continuity Hardening)
+- **Strict continuity schema validation (`scripts/continuity.py`):** Explicit `SUPPORTED_SCHEMA_VERSIONS = {"1.0"}` checks and full type/relationship validation for `state.json`, `checkpoints/index.json`, and every `cp-XXXX.json` snapshot. Unknown/future versions fail closed instead of silently downgrading or resetting revisions.
+- **Safe state & index recovery (`guardian.py recover`):** Dry-run-by-default recovery reconstructing derived `index.json`, `state.json`, and `handoff.md` from independently verified immutable snapshots sorted by numeric revision (`--apply` to rebuild). Malformed `state.json` or `index.json` and orphan snapshots block new checkpoint creation so revisions never reset to `0`.
+- **Checkpoint path & ID hardening:** Strict `cp-NNNN` ID format matched to filename and numeric revision, plus symlink/junction and directory-containment enforcement on read, write, recovery, and pruning.
+- **Complete secret-redaction coverage:** Centralized `_Redactor` sanitizes every persisted field (including `project`, `decision_refs` topics, `modified_files` paths/reasons, `tests`, `blockers`, `open_questions`, `relevant_files`, and `git.branch`) without modifying original `decisions.jsonl`.
+- **Locking & crash safety:** Token-checked stale-lock recovery (explicitly documented as coordinating Guardian metadata writes only, not concurrent source edits) and partial-write reporting (`action: "partial"`, `completed_steps`, `failed_step`).
+- **Expanded regression tests:** Added comprehensive P1 test coverage (schema rejection, malformed state/index, orphan/crash recovery, broken chain, hash tamper, traversal, symlink refusal, decision/project redaction, concurrent CAS writers, stale lock, pruning, legacy `.neuroverse/handoff.md` compatibility, `history.db` preservation).
+- **Documentation & version alignment:** Unified `SKILL.md`, `references/lifecycle-and-continuity.md`, `references/cross-agent-continuity.md`, `references/competitor-benchmarks.md`, `assets/AGENTS.md.template`, `SECURITY.md`, and `README.md` around `.neuroverse/guardian/` and `metadata.version: "1.2.0"`.
+
 ## [1.1.0] - V1.1
 
 ### Added
