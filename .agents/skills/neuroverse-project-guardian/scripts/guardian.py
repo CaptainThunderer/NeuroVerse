@@ -197,9 +197,11 @@ def _print_resume_markdown(res: dict[str, Any]) -> None:
         for d in res["decision_refs"]:
             print(f"- `{d['id']}` ({d['status']}) — {d['topic']}")
     if res.get("files_to_read"):
+        missing = set(res.get("missing_files", []))
         print("\n## Minimal Files to Read")
         for f in res["files_to_read"]:
-            print(f"- `{f}`")
+            suffix = " *(MISSING)*" if f in missing else ""
+            print(f"- `{f}`{suffix}")
 
 
 def _handle_resume(argv: list[str]) -> int:

@@ -12,7 +12,7 @@
   <a href="https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/guardian-skill.yml"><img src="https://github.com/CaptainThunderer/NeuroVerse/actions/workflows/guardian-skill.yml/badge.svg?branch=feature/project-guardian-agent-skill" alt="Guardian Skill CI"></a>
   <a href="https://agentskills.io/specification"><img src="https://img.shields.io/badge/standard-Agent%20Skills-8b5cf6" alt="Agent Skills Specification"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B%20stdlib-22d3ee" alt="Python 3.11+ stdlib only">
-  <img src="https://img.shields.io/badge/version-1.2.0%20unreleased-f59e0b" alt="Version 1.2.0 Unreleased">
+  <img src="https://img.shields.io/badge/skill%20version-1.2.1-22d3ee" alt="Project Guardian Skill Version 1.2.1">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4ade80" alt="MIT License"></a>
 </p>
 
@@ -28,7 +28,7 @@
 
 ---
 
-> **Development Status (`1.2.0 — Unreleased`):** This README documents the local V1.2.0 continuity-hardening working tree on branch `feature/project-guardian-agent-skill`. The published remote branch currently points to **V1.1.0** (`5079e3a`) until these changes are reviewed, committed, and pushed. This branch is independent of the NEUROVERSE Python library (`python-library`).
+> **Version Identity (`Project Guardian Skill v1.2.1`):** This branch (`feature/project-guardian-agent-skill`) ships the standalone **NEUROVERSE Project Guardian Agent Skill `v1.2.1`** (continuity schema `"1.0"`). It is versioned **independently** of the NEUROVERSE core product / Python library on `python-library` (`origin/python-library` is untouched at `aae89e9`).
 
 ## Capability Gallery
 
@@ -160,7 +160,7 @@ python .agents/skills/neuroverse-project-guardian/scripts/guardian.py recover --
 
 ## Installation
 
-> **Branch note:** The repository default branch is `python-library`. Always pin to `feature/project-guardian-agent-skill` — never run an unpinned `npx skills add CaptainThunderer/NeuroVerse` command. Do not use `@` to select a branch in `skills` CLI (`@` selects a skill name); use `#<branch>`. Remote installs currently deliver **V1.1.0** (`5079e3a`) until V1.2.0 is pushed.
+> **Branch note:** The repository default branch is `python-library`. Always pin to `feature/project-guardian-agent-skill` — never run an unpinned `npx skills add CaptainThunderer/NeuroVerse` command. Do not use `@` to select a branch in `skills` CLI (`@` selects a skill name); use `#<branch>`.
 
 | Method | Command / Source | Status |
 | :--- | :--- | :--- |
@@ -226,16 +226,13 @@ Captured live from a disposable synthetic repository (`demo-auth-service`):
 
 ## Validation & Engineering Evidence
 
-**Local V1.2.0 working-tree results** *(not yet pushed to remote CI)*:
+**Verified V1.2.1 results** *(local Windows 11 / Python 3.11.9; cross-platform CI runs on push)*:
 
 | Check | Result | Notes |
 | :--- | :--- | :--- |
-| Skill validator (`validate_skill.py`) | **Passed** | `Body lines: 60`, `13` MD files, `7` structured assets |
-| Unit & P1 regression suite (`unittest`) | **31 passed, 0 failed** | Covers schemas, recovery, traversal, symlinks, redaction, CAS, concurrency, pruning, legacy compat |
-| Behaviour evaluations (`evals/run_evals.py`) | **18 passed, 0 failed, 1 unverified** | `NEG-02` requires a live LLM harness |
-| Cross-agent simulation (`evals/cross_agent_sim.py`) | **14 / 14 passed** | Fixture-specific read: `1,216 / 24,944` bytes (`4.87%`, `3` files); token usage `unavailable` (no LLM API call) |
-| Previous P0 CI (`52780439135`, commit `5079e3a`) | **6 / 7 passed, 1 cancelled** | `macos-latest / Python 3.12` cancelled while queued — not fully green |
-| V1.2.0 cross-platform CI matrix | **Not yet run** | Pending review, commit, and push |
+| Full regression suite (`unittest`) | **39 passed, 0 failed** | Includes V1.2.1 adversarial & streaming SHA-256 tests (`38.875s`) |
+| Skill validator (`validate_skill.py`) | **Passed** | `Body lines: 60`, `13` MD files, `7` assets |
+| Published V1.2.0 CI (`52788688825`, commit `d754ff8`) | **7 / 7 passed** | Ubuntu 3.11/3.12/3.13, Windows 3.11/3.12, macOS 3.11/3.12 |
 
 ```powershell
 python .agents/skills/neuroverse-project-guardian/scripts/validate_skill.py

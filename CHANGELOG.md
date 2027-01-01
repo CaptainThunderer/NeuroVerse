@@ -2,7 +2,21 @@
 
 All notable changes to **NEUROVERSE Project Guardian** are documented in this file.
 
-## [1.2.0] - Unreleased
+## [1.2.1] - Skill Remediation Release
+
+### Fixed / Hardened (Adversarial QA Remediation)
+- **Git filename secret redaction (`SEC-ALL-FIELDS`):** `continuity.py` now sanitizes `staged`, `unstaged`, `untracked`, `conflicts`, and `changed_files` (plus `dirty_hashes` keys) via deterministic `[REDACTED-PATH:<sha256[:12]>]` placeholders so secret-bearing filenames never leak into snapshots.
+- **Lock acquisition FD/lock cleanup (`LOCK-WRITE-FAIL`, `LOCK-FSYNC-FAIL`):** `_acquire_lock()` now closes `fd` and unlinks only the exact `(st_dev, st_ino)`-verified lock file if `os.write()` or `os.fsync()` fails, preventing Windows `WinError 32` handle leaks.
+- **Missing index & revision-ahead guards (`INT-CORR-MISSING-IDX`, `INT-CORR-ST-GT-SNAP`):** `_preflight_metadata()` now blocks checkpoint creation when `index.json` is missing alongside snapshots, when `state.json` revision exceeds or mismatches the highest valid snapshot, or when the latest snapshot has a broken predecessor link.
+- **Crash-safe pruning order (`INT-PRUNE-ORDER`):** `create_checkpoint()` now unlinks obsolete snapshots only **after** updated `index.json` and `state.json` are atomically committed.
+- **Structured handoff write failure & preflight size guard (`INT-CRASH-4`, `BND-HANDOFF-OVER`):** Validates UTF-8 `handoff.md` size (`<= 16,384` bytes) before step 1 (avoiding needless partial writes on dry-run or apply) and catches `OSError`/`ValueError` around step 4 to return structured `partial` diagnostics.
+- **Stricter continuity verification (`INT-STALE-HANDOFF`, `INT-CORR-MISSING-ST`):** `verify_continuity()` now flags missing `state.json`/`index.json`, `state.json` revision mismatch, and stale `handoff.md` checkpoint references (never false-green `passed`).
+- **Expanded secret-detection heuristics (`SEC-REDACT-PATTERNS`):** Added unquoted `KEY=value`, `secret_token`, `auth_token`, `client_secret`, `Bearer` tokens, URL basic-auth credentials, and shorter quoted secrets while tightening placeholder matching to whole-value/prefix forms (keeping false-positive checks green).
+- **Content-fingerprint drift detection (`DRIFT-REEDIT`):** Added optional, backward-compatible `git.dirty_hashes` (full 64-hex streaming SHA-256 digests read in 64 KiB chunks with `lstat`/`fstat` `(st_dev, st_ino)`/size/`mtime`/`ctime` race checks, `O_NOFOLLOW` where available, and explicit `UNREADABLE`/`CHANGING`/`SYMLINK`/`OUTSIDE-REPO`/`NONFILE` warnings — no raw content stored and no `SIZE:<bytes>` fallback) so re-edits to already-dirty files of any size are flagged on resume; existing V1.2.0 checkpoints without `dirty_hashes` and legacy 16-hex prefix checkpoints remain compatible.
+- **Missing referenced file warnings (`BND-MISSING-REF`):** `resume_from_continuity()` now reports `missing_files` and emits warnings when `files_to_read` entries are absent on disk.
+- **Docs & metadata:** Updated `SKILL.md` to `1.2.1`, `CONTRIBUTING.md` example tag to `neuroverse-project-guardian-v1.2.1`, `README.md`, `SECURITY.md`, and added permanent regression tests (`TestV121AdversarialRemediation`).
+
+## [1.2.0] - Published (`d754ff8`)
 
 ### Added / Hardened (Consolidated P1 Continuity Hardening)
 - **Strict continuity schema validation (`scripts/continuity.py`):** Explicit `SUPPORTED_SCHEMA_VERSIONS = {"1.0"}` checks and full type/relationship validation for `state.json`, `checkpoints/index.json`, and every `cp-XXXX.json` snapshot. Unknown/future versions fail closed instead of silently downgrading or resetting revisions.

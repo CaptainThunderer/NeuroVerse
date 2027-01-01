@@ -5,7 +5,7 @@ license: MIT
 compatibility: Core guidance is agent-agnostic. Bundled verification scripts require Git and Python 3.11+ (standard library only). Optional integration with the neuroverse CLI requires the neuroverse Python package.
 metadata:
   author: neuroverse-contributors
-  version: "1.2.0"
+  version: "1.2.1"
   standard: agentskills-v1
 ---
 

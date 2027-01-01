@@ -21,20 +21,32 @@ MAX_UNTRACKED_SCAN = 2000
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("private-key-header", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
-    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("github-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{30,}\b")),
-    ("github-fine-grained-token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}\b")),
-    ("openai-key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
+    ("aws-access-key", re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])")),
+    ("github-token", re.compile(r"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9_]{30,}(?![A-Za-z0-9])")),
+    ("github-fine-grained-token", re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,}(?![A-Za-z0-9])")),
+    ("openai-key", re.compile(r"(?<![A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_-]{24,}(?![A-Za-z0-9])")),
+    ("bearer-token", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}\b")),
+    ("url-basic-auth", re.compile(r"""(?i)\b[a-z][a-z0-9+.\-]*://[^\s:@/"']+:[^\s@/"']{4,}@[^\s/"']+""")),
     (
         "generic-secret-assign",
         re.compile(
-            r"""(?i)\b(?:api_key|secret_key|password|access_token)\s*[:=]\s*["']([A-Za-z0-9_\-/+=]{16,})["']"""
+            r"""(?i)\b(?:api_key|secret_key|secret_token|access_token|auth_token|client_secret|password|passwd)\s*[:=]\s*["']([^\s"']{6,})["']"""
+        ),
+    ),
+    (
+        "generic-secret-unquoted",
+        re.compile(
+            r"""(?i)\b(?:api_key|secret_key|secret_token|access_token|auth_token|client_secret|password|passwd)\s*=\s*([^\s"'`,;]{8,})"""
         ),
     ),
 ]
 
-_PLACEHOLDER_RE = re.compile(
-    r"(?i)(?:replace|placeholder|example|changeme|change_me|your_|dummy|sample|redacted|todo|xxxx)"
+_PLACEHOLDER_VALUE_RE = re.compile(
+    r"""(?i)^(?:replace(?:_with_[a-z_]+|_me|_this)?|placeholder(?:_[a-z_]+)?|changeme|change_me|your_[a-z_]+|redacted|todo|x{4,}|example(?:_[a-z_]+)?|dummy(?:_[a-z_]+)?|sample(?:_[a-z_]+)?|true|false|none|null|unknown)$"""
+)
+
+_BEARER_PLACEHOLDER_RE = re.compile(
+    r"""(?i)^(?:your_[a-z_]+|token|placeholder(?:_[a-z_]+)?|redacted|x{4,}|<[^>]+>)$"""
 )
 
 
@@ -42,12 +54,22 @@ def _match_secret_label(line: str) -> list[str]:
     """Return matched secret pattern labels for a single line without returning raw values."""
     matched: list[str] = []
     for label, pattern in SECRET_PATTERNS:
-        m = pattern.search(line)
-        if not m:
-            continue
-        if label == "generic-secret-assign" and _PLACEHOLDER_RE.search(m.group(1)):
-            continue
-        matched.append(label)
+        for m in pattern.finditer(line):
+            if label in ("generic-secret-assign", "generic-secret-unquoted"):
+                val = m.group(1)
+                if _PLACEHOLDER_VALUE_RE.fullmatch(val):
+                    continue
+                # Collapse unquoted label to generic-secret-assign for backwards compatibility.
+                out_label = "generic-secret-assign"
+                if out_label not in matched:
+                    matched.append(out_label)
+                continue
+            if label == "bearer-token":
+                tok = m.group(0).split(None, 1)[1]
+                if _BEARER_PLACEHOLDER_RE.fullmatch(tok):
+                    continue
+            if label not in matched:
+                matched.append(label)
     return matched
 
 ARTIFACT_SUFFIXES = (

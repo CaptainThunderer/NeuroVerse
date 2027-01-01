@@ -1157,5 +1157,370 @@ class TestP1ContinuityHardening(unittest.TestCase):
             self.assertEqual((nv / "history.db").read_bytes(), b"db-sentinel")
 
 
+class TestV121AdversarialRemediation(unittest.TestCase):
+    """Permanent regression tests for all 10 V1.2.0 adversarial findings (V1.2.1)."""
+
+    def _cp(self, repo: Path, **kw: object) -> dict[str, object]:
+        import continuity
+
+        return continuity.create_checkpoint(
+            repo,
+            agent=str(kw.pop("agent", "agent-a")),
+            task_id=str(kw.pop("task_id", "task-v121")),
+            goal=str(kw.pop("goal", "Verify V1.2.1 fixes")),
+            milestone=str(kw.pop("milestone", "M-V121")),
+            next_action=str(kw.pop("next_action", "continue")),
+            apply=bool(kw.pop("apply", True)),
+            **kw,  # type: ignore[arg-type]
+        )
+
+    def test_sec_git_filename_redaction_and_expanded_patterns(self) -> None:
+        import continuity
+        from git_preflight import _match_secret_label
+
+        # Construct synthetic dummy values dynamically so no scanner flags test source.
+        aws_dummy = "AKIA" + "0123456789ABCDEF"
+        cases_must_match = [
+            "API_KEY=" + "FAKE_" + "TEST_VAL_99887766",
+            "SECRET_TOKEN=" + "FAKE_" + "TEST_VAL_99887766",
+            "password=" + "FAKE_" + "TEST_VAL_99887766",
+            'client_secret="' + "FAKE_" + 'TEST_VAL_99887766"',
+            "Authorization: Bearer " + "FAKE_" + "TEST_TOKEN_123456",
+            'password="' + 's3cr3t!"',
+            "https://admin:" + "FAKE_PASS_9988" + "@db.example.invalid/prod",
+            'API_KEY="' + "realprod_example_" + '9988776655"',
+            "line1\npassword=" + "FAKE_MULTI_99887766" + "\nline3",
+        ]
+        for sample in cases_must_match:
+            self.assertTrue(_match_secret_label(sample), f"Missed secret pattern: {sample[:16]}...")
+
+        clean_samples = [
+            "Use token refresh lock in auth.py",
+            "password validation requires minimum 12 chars",
+            "api_key_header = 'X-API-Key'",
+            "SECRET_SCANNER_ENABLED=true",
+            "export API_KEY='YOUR_API_KEY_HERE'",
+            "DATABASE_URL=sqlite:///local.db",
+            'secret_key = "your_placeholder_token"',
+            "Authorization: Bearer your_token_here",
+            "[REDACTED — matched secret heuristic]",
+        ]
+        for sample in clean_samples:
+            self.assertEqual(_match_secret_label(sample), [], f"False positive on: {sample}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "fn_leak"
+            _init_repo(repo)
+            (repo / f"leak_{aws_dummy}.txt").write_text("harmless\n", encoding="utf-8")
+            res = self._cp(repo, expected_revision=0)
+            self.assertTrue(res["ok"])
+            gdir = continuity.guardian_dir(repo)
+            for rel in ("state.json", "handoff.md", "checkpoints/index.json", "checkpoints/cp-0001.json"):
+                self.assertNotIn(aws_dummy, (gdir / rel).read_text(encoding="utf-8"))
+            cp = json.loads((gdir / "checkpoints" / "cp-0001.json").read_text(encoding="utf-8"))
+            self.assertTrue(any(p.startswith("[REDACTED-PATH:") for p in cp["git"]["untracked"]))
+            self.assertTrue(any(k.startswith("[REDACTED-PATH:") for k in cp["git"]["dirty_hashes"]))
+
+    def test_lock_write_and_fsync_failure_close_fd_and_remove_lock(self) -> None:
+        import continuity
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "lock_fail"
+            _init_repo(repo)
+            gdir = continuity.guardian_dir(repo)
+            lock_path = gdir / ".lock"
+
+            for fn_name in ("write", "fsync"):
+                with mock.patch.object(os, fn_name, side_effect=OSError(f"simulated {fn_name} failure")):
+                    with self.assertRaises(OSError):
+                        with continuity._acquire_lock(gdir, timeout=0.5):
+                            pass
+                self.assertFalse(lock_path.exists(), f".lock leaked on os.{fn_name} failure")
+                # Immediate re-acquisition must succeed (no leaked open fd / WinError 32).
+                with continuity._acquire_lock(gdir, timeout=0.5):
+                    self.assertTrue(lock_path.exists())
+                self.assertFalse(lock_path.exists())
+
+    def test_missing_index_and_state_gt_snapshot_block_checkpoint(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "idx_miss"
+            _init_repo(repo)
+            for i in range(3):
+                self._cp(repo, expected_revision=i)
+            gdir = continuity.guardian_dir(repo)
+            (gdir / "checkpoints" / "index.json").unlink()
+            blocked = self._cp(repo, expected_revision=3)
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["action"], "blocked")
+            self.assertFalse((gdir / "checkpoints" / "index.json").exists())
+            ver = continuity.verify_continuity(repo)
+            self.assertEqual(ver["status"], "warning")
+            self.assertTrue(any("index.json missing" in w for w in ver["warnings"]))
+
+            # Recover restores full index cleanly
+            self.assertTrue(continuity.recover_continuity(repo, apply=True)["ok"])
+            idx = json.loads((gdir / "checkpoints" / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(idx["entries"]), 3)
+
+            # Delete latest snapshot cp-0003.json while state.json rev=3
+            (gdir / "checkpoints" / "cp-0003.json").unlink()
+            blocked2 = self._cp(repo, expected_revision=3)
+            self.assertFalse(blocked2["ok"])
+            self.assertEqual(blocked2["action"], "blocked")
+
+    def test_prune_deferred_until_after_metadata_commit(self) -> None:
+        import continuity
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "prune_safe"
+            _init_repo(repo)
+            for i in range(20):
+                self._cp(repo, expected_revision=i, next_action=f"s{i+1}")
+            gdir = continuity.guardian_dir(repo)
+            real_write = continuity.atomic_write_text
+
+            def fail_index(target: Path, content: str, encoding: str = "utf-8") -> None:
+                if target.name == "index.json":
+                    raise OSError("crash before index commit")
+                real_write(target, content, encoding)
+
+            with mock.patch.object(continuity, "atomic_write_text", side_effect=fail_index):
+                partial = self._cp(repo, expected_revision=20, next_action="s21")
+            self.assertFalse(partial["ok"])
+            self.assertEqual(partial["action"], "partial")
+            self.assertEqual(partial["failed_step"], "index")
+            # cp-0001 MUST still be on disk because index.json failed!
+            self.assertTrue((gdir / "checkpoints" / "cp-0001.json").exists())
+
+    def test_handoff_write_oserror_returns_partial_and_stale_handoff_caught(self) -> None:
+        import continuity
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "ho_err"
+            _init_repo(repo)
+            self._cp(repo, expected_revision=0, next_action="rev1")
+            gdir = continuity.guardian_dir(repo)
+            rev1_handoff = (gdir / "handoff.md").read_text(encoding="utf-8")
+
+            real_write = continuity.atomic_write_text
+
+            def fail_handoff(target: Path, content: str, encoding: str = "utf-8") -> None:
+                if target.name == "handoff.md":
+                    raise OSError("disk full on handoff")
+                real_write(target, content, encoding)
+
+            with mock.patch.object(continuity, "atomic_write_text", side_effect=fail_handoff):
+                res = self._cp(repo, expected_revision=1, next_action="rev2")
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["action"], "partial")
+            self.assertEqual(res["failed_step"], "handoff")
+            self.assertEqual(res["completed_steps"], ["snapshot", "index", "state"])
+
+            # Verify must NOT return passed when handoff.md still points to cp-0001
+            self.assertEqual((gdir / "handoff.md").read_text(encoding="utf-8"), rev1_handoff)
+            ver = continuity.verify_continuity(repo)
+            self.assertEqual(ver["status"], "warning")
+            self.assertTrue(any("stale checkpoint" in w for w in ver["warnings"]))
+
+            # Missing state.json must also NOT return passed
+            (gdir / "state.json").unlink()
+            ver_ms = continuity.verify_continuity(repo)
+            self.assertEqual(ver_ms["status"], "warning")
+            self.assertTrue(any("state.json missing" in w for w in ver_ms["warnings"]))
+
+    def test_handoff_overflow_rejected_before_any_writes(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "ho_big"
+            _init_repo(repo)
+            # ASCII over limit
+            res_dry = self._cp(repo, goal="A" * 17000, apply=False)
+            self.assertFalse(res_dry["ok"])
+            self.assertEqual(res_dry["action"], "blocked")
+            res_app = self._cp(repo, goal="A" * 17000, apply=True)
+            self.assertFalse(res_app["ok"])
+            self.assertEqual(res_app["action"], "blocked")
+            self.assertFalse((continuity.guardian_dir(repo) / "state.json").exists())
+            self.assertFalse((continuity.guardian_dir(repo) / "checkpoints").exists())
+
+            # Multibyte Unicode over UTF-8 limit while char count < 16384
+            res_uni = self._cp(repo, goal="é" * 8200, apply=True)
+            self.assertFalse(res_uni["ok"])
+            self.assertEqual(res_uni["action"], "blocked")
+            self.assertFalse((continuity.guardian_dir(repo) / "state.json").exists())
+
+            # Empty handoff content rejected cleanly
+            ok, msg = continuity._write_handoff_safe(continuity.guardian_dir(repo), "   \n")
+            self.assertFalse(ok)
+            self.assertIn("empty", msg.lower())
+
+    def test_dirty_file_reedit_drift_missing_ref_and_v120_compat(self) -> None:
+        import continuity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "reedit"
+            _init_repo(repo)
+            (repo / "README.md").write_text("dirty v2\n", encoding="utf-8")
+            self._cp(repo, expected_revision=0, relevant_files=["README.md", "gone.py"])
+            # Modify the ALREADY-DIRTY file again
+            (repo / "README.md").write_text("dirty v3 DIFFERENT\n", encoding="utf-8")
+            res = continuity.resume_from_continuity(repo)
+            self.assertEqual(res["status"], "warning")
+            self.assertTrue(any("content modified in already-dirty" in d for d in res["drift"]))
+            self.assertIn("gone.py", res["missing_files"])
+            self.assertTrue(any("missing on disk" in w for w in res["warnings"]))
+
+            # Simulate V1.2.0 checkpoint without dirty_hashes (backward compatibility)
+            gdir = continuity.guardian_dir(repo)
+            cp_path = gdir / "checkpoints" / "cp-0001.json"
+            cp = json.loads(cp_path.read_text(encoding="utf-8"))
+            cp["git"].pop("dirty_hashes", None)
+            cp["sha256"] = continuity._checkpoint_payload_digest(cp)
+            cp_path.write_text(json.dumps(cp, indent=2) + "\n", encoding="utf-8")
+            res_old = continuity.resume_from_continuity(repo)
+            self.assertTrue(res_old["ok"])
+            self.assertEqual(res_old["checkpoint_id"], "cp-0001")
+            rec_old = continuity.recover_continuity(repo, apply=True)
+            self.assertTrue(rec_old["ok"])
+
+    def test_large_file_streaming_sha256_and_uncheckable_fingerprints(self) -> None:
+        import continuity
+        import os
+        import tracemalloc
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = base / "big"
+            _init_repo(repo)
+            big = repo / "large.bin"
+            # 2.5 MB file tracked in git
+            big.write_bytes(b"A" * 2_500_000)
+            _run_git(repo, "add", "large.bin")
+            _run_git(repo, "commit", "-m", "add large")
+
+            # Dirty the large file (2.5 MB) and checkpoint
+            big.write_bytes(b"B" * 2_500_000)
+            res = self._cp(repo, expected_revision=0, relevant_files=["large.bin"])
+            self.assertTrue(res["ok"])
+            cp_path = continuity.guardian_dir(repo) / "checkpoints" / "cp-0001.json"
+            cp = json.loads(cp_path.read_text(encoding="utf-8"))
+            fp = cp["git"]["dirty_hashes"]["large.bin"]
+            self.assertFalse(fp.startswith("SIZE:"), f"Unexpected size-only fingerprint: {fp}")
+            self.assertEqual(len(fp), 64)
+            self.assertRegex(fp, r"^[0-9a-f]{64}$")
+
+            # 1. Unchanged large file -> passed
+            res_same = continuity.resume_from_continuity(repo)
+            self.assertEqual(res_same["status"], "passed")
+            self.assertEqual(res_same["drift"], [])
+
+            # 2. Same-size modification of large file -> warning + drift
+            big.write_bytes(b"C" * 2_500_000)
+            res_eq = continuity.resume_from_continuity(repo)
+            self.assertEqual(res_eq["status"], "warning")
+            self.assertTrue(any("content modified in already-dirty" in d and "large.bin" in d for d in res_eq["drift"]))
+
+            # 3. Different-size modification of large file -> warning + drift
+            big.write_bytes(b"C" * 2_500_123)
+            res_diff = continuity.resume_from_continuity(repo)
+            self.assertEqual(res_diff["status"], "warning")
+            self.assertTrue(any("large.bin" in d for d in res_diff["drift"]))
+
+            # 4. Missing file -> DELETED fingerprint + warning/drift
+            big.unlink()
+            self.assertEqual(continuity._compute_dirty_hashes(repo, ["large.bin"])["large.bin"], "DELETED")
+            res_del = continuity.resume_from_continuity(repo)
+            self.assertEqual(res_del["status"], "warning")
+
+            # 5. Unreadable file -> UNREADABLE + never false-green
+            big.write_bytes(b"B" * 2_500_000)
+            with mock.patch.object(continuity, "_stream_sha256", side_effect=PermissionError("denied")):
+                h_unr = continuity._compute_dirty_hashes(repo, ["large.bin"])["large.bin"]
+                res_unr = continuity.resume_from_continuity(repo)
+            self.assertEqual(h_unr, "UNREADABLE")
+            self.assertEqual(res_unr["status"], "warning")
+            self.assertTrue(any("UNREADABLE" in w for w in res_unr["warnings"]))
+
+            # 6. File changing during hashing -> CHANGING + never false-green
+            real_fstat = os.fstat
+            calls = {"n": 0}
+
+            def changing_fstat(fd: int):
+                st = real_fstat(fd)
+                calls["n"] += 1
+                if calls["n"] % 2 == 0:
+                    return os.stat_result((
+                        st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid, st.st_gid,
+                        st.st_size + 1, st.st_atime, st.st_mtime + 1, st.st_ctime + 1,
+                    ))
+                return st
+
+            with mock.patch.object(os, "fstat", side_effect=changing_fstat):
+                h_chg = continuity._stream_sha256(big)
+                res_chg = continuity.resume_from_continuity(repo)
+            self.assertEqual(h_chg, "CHANGING")
+            self.assertEqual(res_chg["status"], "warning")
+            self.assertTrue(any("CHANGING" in w for w in res_chg["warnings"]))
+
+            # 7. Symlink pointing outside the repo -> SYMLINK, never followed, never false-green
+            outside = base / "outside_secret.txt"
+            outside.write_text("do not hash me\n", encoding="utf-8")
+            sym = repo / "ext_link.txt"
+            try:
+                os.symlink(str(outside), str(sym))
+            except OSError:
+                sym = None  # Windows without symlink privilege
+            if sym is not None:
+                h_sym = continuity._compute_dirty_hashes(repo, ["ext_link.txt"])["ext_link.txt"]
+                self.assertEqual(h_sym, "SYMLINK")
+                sym.unlink()
+
+            # 8. Streaming memory bound on a 6 MB file (peak Python alloc << 6 MB)
+            huge = repo / "huge.bin"
+            chunk = b"X" * 65_536
+            with huge.open("wb") as handle:
+                for _ in range(96):  # 6 MB
+                    handle.write(chunk)
+            tracemalloc.start()
+            digest = continuity._stream_sha256(huge)
+            _, peak_bytes = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+            self.assertEqual(len(digest), 64)
+            self.assertLess(peak_bytes, 512_000, f"Streaming hash allocated too much memory: {peak_bytes} bytes")
+            huge.unlink()
+
+            # 8b. Legacy 16-hex SHA-256 prefix remains compatible with 64-hex live digest
+            cp["git"]["dirty_hashes"]["large.bin"] = fp[:16]
+            cp["sha256"] = continuity._checkpoint_payload_digest(cp)
+            cp_path.write_text(json.dumps(cp, indent=2) + "\n", encoding="utf-8")
+            res_p16 = continuity.resume_from_continuity(repo)
+            self.assertEqual(res_p16["status"], "passed")
+            self.assertEqual(res_p16["drift"], [])
+
+            # 9. Legacy SIZE: fingerprint in an older checkpoint never returns false-green passed
+            cp["git"]["dirty_hashes"]["large.bin"] = f"SIZE:{big.stat().st_size}"
+            cp["sha256"] = continuity._checkpoint_payload_digest(cp)
+            cp_path.write_text(json.dumps(cp, indent=2) + "\n", encoding="utf-8")
+            res_sz = continuity.resume_from_continuity(repo)
+            self.assertEqual(res_sz["status"], "warning")
+            self.assertTrue(any("legacy size-only" in w for w in res_sz["warnings"]))
+
+            # 10. Existing V1.2.0 checkpoint without dirty_hashes remains compatible
+            cp["git"].pop("dirty_hashes", None)
+            cp["sha256"] = continuity._checkpoint_payload_digest(cp)
+            cp_path.write_text(json.dumps(cp, indent=2) + "\n", encoding="utf-8")
+            res_v120 = continuity.resume_from_continuity(repo)
+            self.assertTrue(res_v120["ok"])
+            self.assertEqual(res_v120["checkpoint_id"], "cp-0001")
+
+
 if __name__ == "__main__":
     unittest.main()

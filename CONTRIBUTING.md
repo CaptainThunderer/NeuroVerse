@@ -34,5 +34,5 @@ Only label an agent runtime **Live verified** after actually discovering and run
 
 1. Confirm all cross-platform CI jobs (`ubuntu-latest`, `windows-latest`, `macos-latest`) pass.
 2. Update `metadata.version` in `.agents/skills/neuroverse-project-guardian/SKILL.md` and `CHANGELOG.md`.
-3. Create a dedicated skill tag (never bare `v*`, which triggers PyPI publishing for the Python library), e.g., `neuroverse-project-guardian-v1.1.0`.
+3. Create a dedicated skill tag (never bare `v*`, which triggers PyPI publishing for the Python library), e.g., `neuroverse-project-guardian-v1.2.1`.
 4. Verify package extraction, checksums, and pinned install commands before announcing.
